@@ -17,6 +17,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(core_tests
     point_test.cpp
     contour_test.cpp
+    arc_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE

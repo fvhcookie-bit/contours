@@ -11,6 +11,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(contour_core
     core/point.cpp
     core/contour.cpp
+    core/arc.cpp
 )
 
 target_include_directories(contour_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
