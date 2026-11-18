@@ -12,6 +12,7 @@ add_library(contour_core
     core/point.cpp
     core/contour.cpp
     core/arc.cpp
+    core/line_solver.cpp
 )
 
 target_include_directories(contour_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
