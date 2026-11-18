@@ -12,6 +12,7 @@
 - [Журнал решений](docs/DECISIONS.md)
 - [Журнал изменений](CHANGELOG.md)
 - [Требования](docs/REQUIREMENTS.md)
+- [Проверочные примеры](docs/examples.md)
 - [Технические заметки по Sinumerik/SinuTrain](docs/SINUMERIK_RESEARCH.md)
 - [Инженерные стандарты](vendor/engineering-standard/standards/README.md) — локальная копия, исключённая из Git.
 
