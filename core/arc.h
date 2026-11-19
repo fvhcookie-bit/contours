@@ -1,30 +1,29 @@
 #pragma once
 
-#include "element.h"
+#include "field.h"
 
-// Расчёт дуги по начальной точке, конечной точке и радиусу.
-// Ядро сообщает, сколько решений существует, и не выбирает молча
-// (D-007/D-008): при двух центрах вызывающий обязан выбрать сторону.
+// Модель дуги с расширенными условиями задания (D-021).
+// Задаётся свободным набором полей: заполнять можно любые,
+// при решении пустые поля заполняются рассчитанными значениями.
 
 namespace contour {
 
-// Число возможных центров дуги для заданных точек и радиуса.
-enum class ArcCase {
-    Impossible,   // радиус меньше половины расстояния — дуги нет
-    One,          // радиус равен половине расстояния — полуокружность
-    Two,          // два различных центра (по разные стороны хорды)
+// Направление обхода дуги.
+enum class ArcDirection {
+    CounterClockwise,  // против часовой
+    Clockwise,         // по часовой
 };
 
-// Определяет число решений, не вычисляя центр.
-ArcCase arcCase(Point start, Point end, double radius);
-
-// Считает центр дуги для заданной стороны.
-// centerOnLeft: true — центр слева от направления «start → end».
-// Вызывать только после arcCase, вернувшего One или Two.
-// При arcCase == Two выбор стороны обязателен.
-Point arcCenter(Point start, Point end, double radius, bool centerOnLeft);
-
-// Угловой размах дуги, радианы (0..2π), от start к end вокруг center.
-double arcSweep(Point start, Point end, Point center);
+// Поля дуги. I и K — координаты центра (I по X, K по Z).
+struct Arc {
+    Field radius;      // радиус R
+    Field x;           // конечная X
+    Field z;           // конечная Z
+    Field i;           // центр I (X-координата центра)
+    Field k;           // центр K (Z-координата центра)
+    Field b1;          // угол касательной к дуге относительно оси Z
+    Field b2;          // угол раскрытия дуги
+    ArcDirection direction = ArcDirection::CounterClockwise;
+};
 
 }  // namespace contour
