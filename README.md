@@ -9,6 +9,7 @@
 ## Документы проекта
 
 - [Роадмап](docs/ROADMAP.md)
+- [План перестройки ядра](docs/PLAN_REFACTOR.md)
 - [Журнал решений](docs/DECISIONS.md)
 - [Журнал изменений](CHANGELOG.md)
 - [Требования](docs/REQUIREMENTS.md)
