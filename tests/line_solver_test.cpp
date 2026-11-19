@@ -9,10 +9,10 @@ using contour::FieldState;
 using contour::Line;
 using contour::LineContext;
 using contour::LineSolveResult;
-using contour::Point;
-using contour::SolveStatus;
 using contour::nearlyEqual;
+using contour::Point;
 using contour::solveLine;
+using contour::SolveStatus;
 
 // Решатель линии (примеры 5–6 из docs/examples.md).
 

@@ -13,8 +13,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 }  // namespace
 
-BlockSolveResult solveBlockArc(const Block& block,
-                               const BlockArcContext& context) {
+BlockSolveResult solveBlockArc(const Block &block, const BlockArcContext &context) {
     BlockSolveResult result;
 
     const bool hasX = block.x.hasValue();
@@ -70,15 +69,13 @@ BlockSolveResult solveBlockArc(const Block& block,
             return result;
         }
 
-        const ArcCase arcCaseResult =
-            arcCase(context.start, end, block.radius.value);
+        const ArcCase arcCaseResult = arcCase(context.start, end, block.radius.value);
         if (arcCaseResult == ArcCase::Impossible) {
             result.status = BlockSolveStatus::Contradiction;
             return result;
         }
         if (arcCaseResult == ArcCase::One) {
-            const Point center = arcCenter(context.start, end,
-                                           block.radius.value, true);
+            const Point center = arcCenter(context.start, end, block.radius.value, true);
             result.status = BlockSolveStatus::Solved;
             result.center = center;
             result.end = end;
@@ -103,9 +100,7 @@ BlockSolveResult solveBlockArc(const Block& block,
             return result;
         }
 
-        const double sign = (block.arc.direction == ArcDirection::Clockwise)
-                                ? -1.0
-                                : 1.0;
+        const double sign = (block.arc.direction == ArcDirection::Clockwise) ? -1.0 : 1.0;
         const double sweep = sign * block.arc.b2.value * kPi / 180.0;
         const double cosSweep = std::cos(sweep);
         const double sinSweep = std::sin(sweep);

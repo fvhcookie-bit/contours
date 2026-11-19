@@ -6,8 +6,8 @@
 using contour::ArcDirection;
 using contour::Block;
 using contour::BlockKind;
-using contour::FieldState;
 using contour::blockSolved;
+using contour::FieldState;
 
 TEST(Block, PointByDefaultIsUnset) {
     Block block;

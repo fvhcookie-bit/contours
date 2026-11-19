@@ -78,8 +78,7 @@ ArcSolveResult solveArc(Arc arc, ArcContext context) {
             return result;
         }
         if (c == ArcCase::One) {
-            const Point center =
-                arcCenter(context.start, end, arc.radius.value, true);
+            const Point center = arcCenter(context.start, end, arc.radius.value, true);
             result.status = ArcSolveStatus::Solved;
             result.center = center;
             result.end = end;
@@ -107,8 +106,7 @@ ArcSolveResult solveArc(Arc arc, ArcContext context) {
 
         // Направление обхода: по часовой — поворот на −b2.
         double sweep = arc.b2.value;
-        const double sign =
-            (arc.direction == ArcDirection::Clockwise) ? -1.0 : 1.0;
+        const double sign = (arc.direction == ArcDirection::Clockwise) ? -1.0 : 1.0;
         sweep *= sign;
         sweep = sweep * kPi / 180.0;  // градусы → радианы
 

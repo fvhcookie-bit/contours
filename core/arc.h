@@ -16,13 +16,13 @@ enum class ArcDirection {
 
 // Поля дуги. I и K — координаты центра (I по X, K по Z).
 struct Arc {
-    Field radius;      // радиус R
-    Field x;           // конечная X
-    Field z;           // конечная Z
-    Field i;           // центр I (X-координата центра)
-    Field k;           // центр K (Z-координата центра)
-    Field b1;          // угол касательной к дуге относительно оси Z
-    Field b2;          // угол раскрытия дуги
+    Field radius;  // радиус R
+    Field x;       // конечная X
+    Field z;       // конечная Z
+    Field i;       // центр I (X-координата центра)
+    Field k;       // центр K (Z-координата центра)
+    Field b1;      // угол касательной к дуге относительно оси Z
+    Field b2;      // угол раскрытия дуги
     ArcDirection direction = ArcDirection::CounterClockwise;
 };
 

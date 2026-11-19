@@ -23,8 +23,8 @@ enum class ArcDirection { CounterClockwise, Clockwise };
 // Условия дуги. Координаты P2 и радиус хранятся в Block, поэтому эти условия
 // не дублируют поля x, z и radius (D-020, D-021).
 struct ArcInput {
-    Field i;   // координата центра по X
-    Field k;   // координата центра по Z
+    Field i;  // координата центра по X
+    Field k;  // координата центра по Z
     // Касательная в конечной точке. Поле хранится, но решателем не
     // используется: знак и смысл уточняются в открытом вопросе 1 плана,
     // с учётом D-011.
@@ -40,9 +40,9 @@ struct ArcInput {
 // входом и результатом решения.
 struct Block {
     BlockKind kind = BlockKind::Point;
-    Field x;       // конечная точка P2, X
-    Field z;       // конечная точка P2, Z
-    Field radius;  // радиус дуги (вход и результат)
+    Field x;         // конечная точка P2, X
+    Field z;         // конечная точка P2, Z
+    Field radius;    // радиус дуги (вход и результат)
     LineInput line;  // значимо для Line
     ArcInput arc;    // значимо для Arc
 };
@@ -50,7 +50,7 @@ struct Block {
 // Блок решён, если обе координаты P2 имеют значение. Состояние Computed,
 // как и Given, считается заданным; Unset означает, что координата отсутствует
 // (D-020).
-inline bool blockSolved(const Block& b) {
+inline bool blockSolved(const Block &b) {
     return b.x.hasValue() && b.z.hasValue();
 }
 

@@ -2,9 +2,9 @@
 
 #include "core/point.h"
 
-using contour::Point;
 using contour::kCompareTolerance;
 using contour::nearlyEqual;
+using contour::Point;
 
 // Точность хранения и сравнения (D-002, пример 8 из docs/examples.md).
 

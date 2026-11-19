@@ -13,8 +13,7 @@ double toRadians(double degrees) {
     return degrees * kPi / 180.0;
 }
 
-bool lineAngle(const Block& block, const BlockLineContext& context,
-               double& out) {
+bool lineAngle(const Block &block, const BlockLineContext &context, double &out) {
     if (block.line.a1.hasValue()) {
         out = toRadians(block.line.a1.value);
         return true;
@@ -26,7 +25,7 @@ bool lineAngle(const Block& block, const BlockLineContext& context,
     return false;
 }
 
-bool contradictsEndpoint(const Block& block, const BlockLineContext& context) {
+bool contradictsEndpoint(const Block &block, const BlockLineContext &context) {
     if (!block.line.length.hasValue()) {
         return false;
     }
@@ -53,8 +52,7 @@ bool contradictsEndpoint(const Block& block, const BlockLineContext& context) {
 
 }  // namespace
 
-BlockSolveResult solveBlockLine(const Block& block,
-                                const BlockLineContext& context) {
+BlockSolveResult solveBlockLine(const Block &block, const BlockLineContext &context) {
     BlockSolveResult result;
 
     const bool hasX = block.x.hasValue();
@@ -118,20 +116,16 @@ BlockSolveResult solveBlockLine(const Block& block,
             const double angle1 = std::asin(ratio);
             const double angle2 = kPi - angle1;
             result.solutions.push_back(
-                Point{block.x.value,
-                      context.start.z + length * std::cos(angle1)});
+                Point{block.x.value, context.start.z + length * std::cos(angle1)});
             result.solutions.push_back(
-                Point{block.x.value,
-                      context.start.z + length * std::cos(angle2)});
+                Point{block.x.value, context.start.z + length * std::cos(angle2)});
         } else {
             const double angle1 = std::acos(ratio);
             const double angle2 = -angle1;
             result.solutions.push_back(
-                Point{context.start.x + length * std::sin(angle1),
-                      block.z.value});
+                Point{context.start.x + length * std::sin(angle1), block.z.value});
             result.solutions.push_back(
-                Point{context.start.x + length * std::sin(angle2),
-                      block.z.value});
+                Point{context.start.x + length * std::sin(angle2), block.z.value});
         }
         return result;
     }
@@ -149,8 +143,7 @@ BlockSolveResult solveBlockLine(const Block& block,
             const double dx = block.x.value - context.start.x;
             const double length = dx / sine;
             result.status = BlockSolveStatus::Solved;
-            result.end = Point{block.x.value,
-                               context.start.z + length * std::cos(angleRad)};
+            result.end = Point{block.x.value, context.start.z + length * std::cos(angleRad)};
             return result;
         }
 
@@ -162,8 +155,7 @@ BlockSolveResult solveBlockLine(const Block& block,
         const double dz = block.z.value - context.start.z;
         const double length = dz / cosine;
         result.status = BlockSolveStatus::Solved;
-        result.end = Point{context.start.x + length * std::sin(angleRad),
-                           block.z.value};
+        result.end = Point{context.start.x + length * std::sin(angleRad), block.z.value};
         return result;
     }
 

@@ -12,17 +12,17 @@ namespace contour {
 
 // Исход решения линии.
 enum class SolveStatus {
-    Solved,          // конечная точка найдена однозначно
-    Multiple,        // несколько решений — нужен выбор (варианты в solutions)
-    Underdetermined, // данных пока мало — можно доопределить
-    Contradiction,   // данные противоречивы — решения нет
+    Solved,           // конечная точка найдена однозначно
+    Multiple,         // несколько решений — нужен выбор (варианты в solutions)
+    Underdetermined,  // данных пока мало — можно доопределить
+    Contradiction,    // данные противоречивы — решения нет
 };
 
 // Результат решения линии.
 struct LineSolveResult {
     SolveStatus status = SolveStatus::Underdetermined;
-    Point end;                         // конечная точка (при Solved)
-    std::vector<Point> solutions;      // варианты (при Multiple)
+    Point end;                     // конечная точка (при Solved)
+    std::vector<Point> solutions;  // варианты (при Multiple)
 };
 
 // Начало отрезка (конец предыдущего элемента) и его направление

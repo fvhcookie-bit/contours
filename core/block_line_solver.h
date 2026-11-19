@@ -15,7 +15,6 @@ struct BlockLineContext {
 
 // Решает линию по условиям блока. Вид блока здесь намеренно не проверяется:
 // контроль BlockKind выполняется уровнем контура.
-BlockSolveResult solveBlockLine(const Block& block,
-                                const BlockLineContext& context);
+BlockSolveResult solveBlockLine(const Block &block, const BlockLineContext &context);
 
 }  // namespace contour

@@ -11,8 +11,8 @@ using contour::BlockLineContext;
 using contour::BlockSolveStatus;
 using contour::Field;
 using contour::FieldState;
-using contour::Point;
 using contour::nearlyEqual;
+using contour::Point;
 using contour::solveBlockLine;
 
 namespace {

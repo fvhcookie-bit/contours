@@ -5,11 +5,11 @@
 #include <cmath>
 
 using contour::ArcCase;
-using contour::Point;
 using contour::arcCase;
 using contour::arcCenter;
 using contour::arcSweep;
 using contour::nearlyEqual;
+using contour::Point;
 
 // Дуга: расчёт по конечной точке и радиусу (примеры 2–4 из docs/examples.md).
 

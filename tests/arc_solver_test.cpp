@@ -8,8 +8,8 @@ using contour::ArcSolveResult;
 using contour::ArcSolveStatus;
 using contour::Field;
 using contour::FieldState;
-using contour::Point;
 using contour::nearlyEqual;
+using contour::Point;
 using contour::solveArc;
 
 // Решатель дуги (примеры 2–4 из docs/examples.md).
@@ -81,7 +81,7 @@ TEST(ArcSolver, EndPointAndCenterContradiction) {
     Arc arc;
     arc.x = given(20.0);
     arc.z = given(-20.0);
-    arc.i = given(40.0);   // смещён и по X, и по Z — радиусы до старта и конца разойдутся
+    arc.i = given(40.0);  // смещён и по X, и по Z — радиусы до старта и конца разойдутся
     arc.k = given(-5.0);
     auto r = solveArc(arc, startAt(20.0, 0.0));
     EXPECT_EQ(r.status, ArcSolveStatus::Contradiction);
@@ -102,7 +102,7 @@ TEST(ArcSolver, FullCircle) {
     // Старт X20 Z0, центр X20 Z-10, радиус 10.
     Arc arc;
     arc.x = given(20.0);
-    arc.z = given(0.0);   // P2 = P1
+    arc.z = given(0.0);  // P2 = P1
     arc.i = given(20.0);
     arc.k = given(-10.0);
     arc.radius = given(10.0);
@@ -120,7 +120,7 @@ TEST(ArcSolver, FullCircleRadiusMismatch) {
     arc.z = given(0.0);
     arc.i = given(20.0);
     arc.k = given(-10.0);
-    arc.radius = given(25.0);   // расстояние центр→точка = 10, не 25
+    arc.radius = given(25.0);  // расстояние центр→точка = 10, не 25
     auto r = solveArc(arc, startAt(20.0, 0.0));
     EXPECT_EQ(r.status, ArcSolveStatus::Contradiction);
 }
@@ -158,7 +158,7 @@ TEST(ArcSolver, CenterAndB2RadiusMismatch) {
     arc.i = given(0.0);
     arc.k = given(0.0);
     arc.b2 = given(90.0);
-    arc.radius = given(25.0);   // реальный радиус 10
+    arc.radius = given(25.0);  // реальный радиус 10
     auto r = solveArc(arc, startAt(10.0, 0.0));
     EXPECT_EQ(r.status, ArcSolveStatus::Contradiction);
 }

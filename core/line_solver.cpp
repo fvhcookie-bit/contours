@@ -15,7 +15,7 @@ double toRadians(double degrees) {
 // Направление линии в радианах: угол от оси Z, против часовой — положительный.
 // Если задан a1 — берём его. Если задан a2 — складываем с углом предыдущего элемента.
 // Возвращает false, если направление определить нельзя.
-bool lineAngle(const Line& line, const LineContext& ctx, double& out) {
+bool lineAngle(const Line &line, const LineContext &ctx, double &out) {
     if (line.a1.hasValue()) {
         out = toRadians(line.a1.value);
         return true;
@@ -29,7 +29,7 @@ bool lineAngle(const Line& line, const LineContext& ctx, double& out) {
 
 // Проверяет противоречие: заданы длина и угол, но конечная точка тоже задана
 // и не совпадает с вычисленной.
-bool contradictions(const Line& line, const LineContext& ctx) {
+bool contradictions(const Line &line, const LineContext &ctx) {
     if (!line.length.hasValue()) {
         return false;
     }
@@ -114,21 +114,13 @@ LineSolveResult solveLine(Line line, LineContext context) {
         if (hasX) {
             const double a1 = std::asin(ratio);
             const double a2 = kPi - a1;
-            result.solutions.push_back(
-                Point{line.x.value,
-                      context.start.z + L * std::cos(a1)});
-            result.solutions.push_back(
-                Point{line.x.value,
-                      context.start.z + L * std::cos(a2)});
+            result.solutions.push_back(Point{line.x.value, context.start.z + L * std::cos(a1)});
+            result.solutions.push_back(Point{line.x.value, context.start.z + L * std::cos(a2)});
         } else {
             const double a1 = std::acos(ratio);
             const double a2 = -a1;
-            result.solutions.push_back(
-                Point{context.start.x + L * std::sin(a1),
-                      line.z.value});
-            result.solutions.push_back(
-                Point{context.start.x + L * std::sin(a2),
-                      line.z.value});
+            result.solutions.push_back(Point{context.start.x + L * std::sin(a1), line.z.value});
+            result.solutions.push_back(Point{context.start.x + L * std::sin(a2), line.z.value});
         }
         return result;
     }
@@ -149,8 +141,7 @@ LineSolveResult solveLine(Line line, LineContext context) {
             const double dx = line.x.value - context.start.x;
             const double L = dx / s;
             result.status = SolveStatus::Solved;
-            result.end = Point{line.x.value,
-                               context.start.z + L * std::cos(angle)};
+            result.end = Point{line.x.value, context.start.z + L * std::cos(angle)};
             return result;
         }
         // hasZ
@@ -162,8 +153,7 @@ LineSolveResult solveLine(Line line, LineContext context) {
         const double dz = line.z.value - context.start.z;
         const double L = dz / c;
         result.status = SolveStatus::Solved;
-        result.end = Point{context.start.x + L * std::sin(angle),
-                           line.z.value};
+        result.end = Point{context.start.x + L * std::sin(angle), line.z.value};
         return result;
     }
 

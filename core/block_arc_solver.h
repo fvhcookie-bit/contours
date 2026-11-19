@@ -15,7 +15,6 @@ struct BlockArcContext {
 // Решает дугу по условиям блока. Вид блока здесь намеренно не проверяется:
 // контроль BlockKind выполняется уровнем контура. Поле arc.b1 не читается
 // (открытый вопрос 1 плана, D-011).
-BlockSolveResult solveBlockArc(const Block& block,
-                               const BlockArcContext& context);
+BlockSolveResult solveBlockArc(const Block &block, const BlockArcContext &context);
 
 }  // namespace contour
