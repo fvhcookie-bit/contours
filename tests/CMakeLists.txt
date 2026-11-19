@@ -15,6 +15,7 @@ set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 add_executable(core_tests
+    block_test.cpp
     point_test.cpp
     contour_test.cpp
     arc_test.cpp
