@@ -17,6 +17,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(core_tests
     block_test.cpp
     block_line_solver_test.cpp
+    block_arc_solver_test.cpp
     point_test.cpp
     contour_test.cpp
     arc_test.cpp
