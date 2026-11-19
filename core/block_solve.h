@@ -1,0 +1,28 @@
+// Общий результат решения геометрического блока (D-007, D-020, D-021).
+#pragma once
+
+#include "point.h"
+
+#include <vector>
+
+namespace contour {
+
+// Статус решения блока (D-007, D-020).
+enum class BlockSolveStatus {
+    Solved,          // решение однозначно
+    Multiple,        // несколько решений — нужен выбор (варианты в solutions)
+    Underdetermined, // данных пока мало — можно доопределить
+    Contradiction,   // данные противоречивы — решения нет
+};
+
+// Результат решения блока. Поля center и radius предназначены для решателя
+// дуги; решатель линии их не заполняет (D-020, D-021).
+struct BlockSolveResult {
+    BlockSolveStatus status = BlockSolveStatus::Underdetermined;
+    Point end;                     // конечная точка P2 (при Solved)
+    std::vector<Point> solutions;  // варианты P2 (при Multiple)
+    Point center;                  // центр дуги (при Solved, для дуги)
+    double radius = 0.0;           // радиус дуги (при Solved, для дуги)
+};
+
+}  // namespace contour
