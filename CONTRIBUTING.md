@@ -11,6 +11,19 @@ pwsh -NoProfile -File .\scripts\security-check.ps1
 
 Если есть незнакомые изменения, сначала остановись и уточни их происхождение.
 
+## Проверки качества (гейты стандарта)
+
+```powershell
+pwsh -NoProfile -File .\scripts\build.ps1 -Build -Test   # сборка + юнит-тесты (Q-04)
+pwsh -NoProfile -File .\scripts\lint.ps1                 # формат + статический анализ (Q-01, Q-02)
+pwsh -NoProfile -File .\scripts\cve-audit.ps1            # аудит зависимостей (Q-08, еженедельно)
+```
+
+`lint.ps1` проверяет формат по `.clang-format` и выполняет clang-tidy по
+`.clang-tidy` (профиль стандарта); для него нужна конфигурация сборки с
+`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` (уже настроена). Автоисправление
+формата: `lint.ps1 -Fix`.
+
 ## Перед коммитом
 
 ```powershell

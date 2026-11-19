@@ -1,0 +1,28 @@
+# Форматирование геометрического ядра (Q-01 инженерного стандарта).
+# Конфиг выведен из фактического стиля существующего кода core/ и tests/
+# (проверено сравнением всех 28 файлов с выводом formatter'а).
+# Версия clang-format: 22 (Visual Studio 18).
+---
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+UseTab: Never
+AccessModifierOffset: -4
+DerivePointerAlignment: false
+PointerAlignment: Right
+ReferenceAlignment: Right
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+AlignConsecutiveMacros: Consecutive
+AlignConsecutiveAssignments: false
+AlignConsecutiveDeclarations: false
+AlignTrailingComments:
+  Kind: Always
+BreakBeforeBraces: Attach
+SpaceBeforeParens: ControlStatements
+FixNamespaceComments: true
+SortUsingDeclarations: true
+SpacesBeforeTrailingComments: 2

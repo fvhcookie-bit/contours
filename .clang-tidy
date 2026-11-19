@@ -1,0 +1,34 @@
+# Статический анализ геометрического ядра (Q-02 инженерного стандарта).
+# База: профиль стандарта v1.2 (vendor/engineering-standard/tooling/profiles/c-cpp/.clang-tidy):
+# core + bugprone + concurrency + misc; диагностики компилятора и
+# clang-analyzer — как ошибки.
+#
+# Отступления от профиля стандарта (причины зафиксированы здесь, D-025):
+# - -misc-include-cleaner: прямые include осознанны, заголовки ядра
+#   включают друг друга; дубль-include защищён #pragma once;
+# - -cppcoreguidelines-avoid-magic-numbers: в геометрии 2.0 (диаметр/радиус)
+#   и 180.0 (градусы→радианы) — осмысленные константы формул;
+# - -cppcoreguidelines-init-variables, -pro-type-member-init: инициализация
+#   полей задана в объявлениях (Field/Point имеют дефолты);
+# - -cppcoreguidelines-special-member-functions, -owning-memory: простые
+#   структуры данных без владения ресурсами; правило-5 несущественно.
+#
+# Внутри списка Checks комментарии запрещены (YAML-блок > склеивает строки).
+# Версия clang-tidy: 22 (Visual Studio 18).
+---
+Checks: >
+  clang-diagnostic-*,
+  clang-analyzer-*,
+  cppcoreguidelines-*,
+  bugprone-*,
+  concurrency-*,
+  misc-*,
+  -misc-non-private-member-variables-in-classes,
+  -misc-include-cleaner,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-init-variables,
+  -cppcoreguidelines-pro-type-member-init,
+  -cppcoreguidelines-special-member-functions,
+  -cppcoreguidelines-owning-memory
+WarningsAsErrors: 'clang-diagnostic-*,clang-analyzer-*'
+FormatStyle: file
