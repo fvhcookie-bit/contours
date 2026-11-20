@@ -45,9 +45,10 @@ TEST(Output, Example1Chain) {
     ASSERT_EQ(contour.append(lineToEnd(20.0, -15.0)), AppendResult::Ok);
 
     const auto output = formatContour(contour);
-    ASSERT_EQ(output.size(), 2u);
+    ASSERT_EQ(output.size(), 3u);
     EXPECT_EQ(output.at(0), "P1 - X40.000 Z0.000");
-    EXPECT_EQ(output.at(1), "P3 - X20.000 Z-15.000");
+    EXPECT_EQ(output.at(1), "P2 - X30.000 Z-10.000");
+    EXPECT_EQ(output.at(2), "P3 - X20.000 Z-15.000");
 }
 
 TEST(Output, Example2Arc) {
@@ -113,6 +114,7 @@ TEST(Output, NumberFormatting) {
     ASSERT_EQ(contour.append(line), AppendResult::Ok);
 
     const auto output = formatContour(contour);
-    ASSERT_EQ(output.size(), 1u);
+    ASSERT_EQ(output.size(), 2u);
     EXPECT_EQ(output.at(0), "P1 - X10.000 Z0.000");
+    EXPECT_EQ(output.at(1), "P2 - X20.000 Z17.321");
 }

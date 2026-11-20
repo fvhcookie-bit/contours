@@ -42,18 +42,31 @@ public partial class MainWindow : Window
         block = new CcBlock();
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return false;
         string tag = (string)item.Tag; block.Kind = tag == "point" ? 0 : tag == "arc" ? 2 : 1;
-        TextBox x = tag switch { "point" => XTextBox, "line" => LineXTextBox, "hline" => HLineXTextBox, "vline" => VLineXTextBox, _ => ArcXTextBox };
-        TextBox z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "hline" => HLineZTextBox, "vline" => VLineZTextBox, _ => ArcZTextBox };
-        if (!TryField(x, "X", out block.X) || !TryField(z, "Z", out block.Z)) return false;
+        TextBox? x = tag switch { "point" => XTextBox, "line" => LineXTextBox, "hline" => HLineXTextBox, "arc" => ArcXTextBox, _ => null };
+        TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "vline" => VLineZTextBox, "arc" => ArcZTextBox, _ => null };
+        if (x != null && !TryField(x, "X", out block.X)) return false;
+        if (z != null && !TryField(z, "Z", out block.Z)) return false;
         if (tag == "line") return TryField(LengthTextBox, "Длина", out block.Line.Length) && TryField(A1TextBox, "a1", out block.Line.A1) && TryField(A2TextBox, "a2", out block.Line.A2);
-        if (tag == "hline" || tag == "vline") { TextBox length = tag == "hline" ? HLengthTextBox : VLengthTextBox; if (!TryField(length, "Длина", out block.Line.Length)) return false; block.Line.A1 = new CcField { Value = tag == "hline" ? 90 : 0, State = 1 }; return true; }
+        if (tag == "hline" || tag == "vline") { TextBox length = tag == "hline" ? HLengthTextBox : VLengthTextBox; if (!TryField(length, "Длина", out block.Line.Length)) return false; block.Line.A1 = new CcField { Value = tag == "hline" ? 90 : 0, State = 1 }; if (tag == "hline") block.Z = new CcField { State = (int)CcFieldState.Unset }; else block.X = new CcField { State = (int)CcFieldState.Unset }; return true; }
         if (tag == "arc") { if (!TryField(RadiusTextBox, "Радиус", out block.Radius) || !TryField(ITextBox, "I", out block.Arc.I) || !TryField(KTextBox, "K", out block.Arc.K) || !TryField(B1TextBox, "b1", out block.Arc.B1) || !TryField(B2TextBox, "b2", out block.Arc.B2)) return false; block.Arc.Direction = DirectionComboBox.SelectedIndex; }
         return true;
     }
 
     private bool TryField(TextBox box, string name, out CcField field) { field = new CcField(); if (string.IsNullOrWhiteSpace(box.Text)) return true; if (!double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)) { ResultText.Text = $"Поле «{name}» должно содержать число с точкой."; return false; } field = new CcField { Value = value, State = 1 }; return true; }
     private void RefreshLists() { BlocksList.Items.Clear(); for (int i = 0; i < contour.Size; i++) { CcBlock b = contour.Block(i); BlocksList.Items.Add(new { Number = i + 1, Kind = ((CcKind)b.Kind).ToString(), Status = StatusWord((CcStatus)contour.Status(i)), X = Format(b.X), Z = Format(b.Z) }); } List<string> lines = new(); for (int i = 0; i < contour.OutputCount; i++) lines.Add(contour.OutputLine(i)); OutputTextBox.Text = string.Join(Environment.NewLine, lines); }
-    private void Clear_Click(object sender, RoutedEventArgs e) { contour.Clear(); RefreshLists(); RefreshKindComboBox(); ResultText.Text = "Контур очищен."; }
+    private void Clear_Click(object sender, RoutedEventArgs e) {
+        contour.Clear(); RefreshLists(); RefreshKindComboBox();
+        foreach (var tb in FindVisualChildren<TextBox>(this)) tb.Clear();
+        ResultText.Text = "Контур очищен.";  // находка З5: поля ввода тоже очищаются
+    }
+
+    private static System.Collections.Generic.IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++) {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T typed) yield return typed;
+            foreach (var sub in FindVisualChildren<T>(child)) yield return sub;
+        }
+    }
     private static string Format(CcField f) => f.State == 0 ? "—" : f.Value.ToString("G", CultureInfo.InvariantCulture);
     private static string StatusWord(CcStatus s) => s switch { CcStatus.Solved => "решён", CcStatus.Multiple => "несколько решений", CcStatus.Underdetermined => "мало данных", _ => "противоречие" };
     private static string StatusMessage(CcStatus s) => s switch { CcStatus.Solved => "Добавлено. Блок решён.", CcStatus.Underdetermined => "Добавлено. Данных мало — блок будет доопределён следующим шагом.", CcStatus.Multiple => "Добавлено. Несколько решений — уточните ввод (например, измените радиус/длину).", _ => "Противоречивые данные: решения нет. Блок не добавлен." };

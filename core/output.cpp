@@ -29,15 +29,11 @@ std::vector<std::string> formatContour(const Contour &contour) {
 
         const Element current = contour.block(index);
         const std::size_t number = index + 1;
-        if (current.kind == ElementKind::Line) {
-            // Явно заданный конец последнего линейного блока является
-            // конечной точкой списка. Вычисленный конец линии не создаёт
-            // отдельной строки (уточнение тестов задачи 7).
-            if (index + 1 != contour.size() || current.x.state != FieldState::Given ||
-                current.z.state != FieldState::Given) {
-                continue;
-            }
-        }
+        // Уточнение №3 D-009 (2026-11-20): каждый решённый блок выводит одну
+        // строку. Отрезок — это отдельное перемещение G01, его конечная точка
+        // обязательна в списке; правило «отрезок не выводится» отменено
+        // (находка владельца: контур из одних линий выводил только начальную
+        // точку).
 
         const std::string prefix = current.kind == ElementKind::Arc ? "R" : "P";
         std::string line = prefix + std::to_string(number) + " - X" +

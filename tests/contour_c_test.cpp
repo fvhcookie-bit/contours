@@ -70,9 +70,10 @@ TEST(ContourC, Example1ChainOutput) {
     ASSERT_EQ(contour_append(handle, &second), CC_APPEND_OK);
     ASSERT_EQ(contour_append(handle, &third), CC_APPEND_OK);
 
-    EXPECT_EQ(contour_output_count(handle), 2);
+    EXPECT_EQ(contour_output_count(handle), 3);
     EXPECT_EQ(outputLine(handle, 0), "P1 - X40.000 Z0.000");
-    EXPECT_EQ(outputLine(handle, 1), "P3 - X20.000 Z-15.000");
+    EXPECT_EQ(outputLine(handle, 1), "P2 - X30.000 Z-10.000");
+    EXPECT_EQ(outputLine(handle, 2), "P3 - X20.000 Z-15.000");
     contour_destroy(handle);
 }
 
