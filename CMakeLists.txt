@@ -18,6 +18,13 @@ add_library(contour_core
     core/contour_c.cpp
 )
 
+# C-слой ядра как DLL для внешних потребителей (.NET UI, D-026).
+add_library(contour SHARED
+    core/contour_c.cpp
+)
+target_link_libraries(contour PRIVATE contour_core)
+set_target_properties(contour PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
 target_include_directories(contour_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Строгая компиляция без предупреждений (F2).

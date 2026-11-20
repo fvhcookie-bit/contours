@@ -1,0 +1,103 @@
+// P/Invoke-граница WPF-приложения с C ABI геометрического ядра (D-026).
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace ContoursApp;
+
+// Значения совпадают с CC_* константами core/contour_c.h.
+public enum CcFieldState { Unset = 0, Given = 1, Computed = 2 }
+public enum CcKind { Point = 0, Line = 1, Arc = 2 }
+public enum CcDirection { CounterClockwise = 0, Clockwise = 1 }
+public enum CcStatus { Solved = 0, Multiple = 1, Underdetermined = 2, Contradiction = 3 }
+public enum CcAppendResult { Ok = 0, Empty = 1, Ambiguous = 2, UnresolvedPrevious = 3, Contradiction = 4 }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct CcField
+{
+    public double Value;
+    public int State;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct CcPoint
+{
+    public double X;
+    public double Z;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct CcLineInput
+{
+    public CcField Length;
+    public CcField A1;
+    public CcField A2;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct CcArcInput
+{
+    public CcField I;
+    public CcField K;
+    public CcField B1;
+    public CcField B2;
+    public int Direction;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct CcBlock
+{
+    public int Kind;
+    public CcField X;
+    public CcField Z;
+    public CcField Radius;
+    public CcLineInput Line;
+    public CcArcInput Arc;
+}
+
+internal static class NativeMethods
+{
+    [DllImport("contour.dll", EntryPoint = "contour_create", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr ContourCreate();
+    [DllImport("contour.dll", EntryPoint = "contour_destroy", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void ContourDestroy(IntPtr handle);
+    [DllImport("contour.dll", EntryPoint = "contour_append", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourAppend(IntPtr handle, ref CcBlock block);
+    [DllImport("contour.dll", EntryPoint = "contour_size", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourSize(IntPtr handle);
+    [DllImport("contour.dll", EntryPoint = "contour_status", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourStatus(IntPtr handle, int index);
+    [DllImport("contour.dll", EntryPoint = "contour_block", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern CcBlock ContourBlock(IntPtr handle, int index);
+    [DllImport("contour.dll", EntryPoint = "contour_start", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern CcPoint ContourStart(IntPtr handle, int index);
+    [DllImport("contour.dll", EntryPoint = "contour_output_count", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourOutputCount(IntPtr handle);
+    [DllImport("contour.dll", EntryPoint = "contour_output_line", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourOutputLine(IntPtr handle, int index, byte[]? buffer, int bufferSize);
+    [DllImport("contour.dll", EntryPoint = "contour_clear", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void ContourClear(IntPtr handle);
+}
+
+internal sealed class SafeContour : IDisposable
+{
+    private IntPtr handle;
+
+    public SafeContour()
+    {
+        handle = NativeMethods.ContourCreate();
+        if (handle == IntPtr.Zero) throw new InvalidOperationException("Не удалось создать контур ядра.");
+    }
+
+    public int Append(ref CcBlock block) => NativeMethods.ContourAppend(handle, ref block);
+    public int Size => NativeMethods.ContourSize(handle);
+
+    public void Dispose()
+    {
+        if (handle != IntPtr.Zero)
+        {
+            NativeMethods.ContourDestroy(handle);
+            handle = IntPtr.Zero;
+        }
+        GC.SuppressFinalize(this);
+    }
+}
