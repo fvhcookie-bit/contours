@@ -2,13 +2,30 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace ContoursApp;
 
 public partial class MainWindow : Window
 {
     private readonly SafeContour contour;
-    public MainWindow() { InitializeComponent(); contour = new SafeContour(); Closed += (_, _) => contour.Dispose(); RefreshKindComboBox(); }
+    public MainWindow() {
+        InitializeComponent(); contour = new SafeContour(); Closed += (_, _) => contour.Dispose();
+        PreviewKeyDown += Window_PreviewKeyDown;  // keyboard-only workflow (принцип D-026)
+        RefreshKindComboBox();
+    }
+
+    // Клавиатурный сценарий: Enter — добавить блок (только на вкладке «Построение»);
+    // Ctrl+1..4 — выбрать тип блока (по доступным пунктам); Ctrl+N — новый контур.
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && BuildTab.IsSelected) { e.Handled = true; AddBlock_Click(sender, e); return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.N) { e.Handled = true; Clear_Click(sender, e); return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key >= Key.D1 && e.Key <= Key.D4) {
+            int index = e.Key - Key.D1;
+            if (index < KindComboBox.Items.Count) { KindComboBox.SelectedIndex = index; e.Handled = true; }
+        }
+    }
 
     private void RefreshKindComboBox()
     {
@@ -34,7 +51,13 @@ public partial class MainWindow : Window
         if (!BuildBlockFromInputs(out CcBlock block)) return;
         int result = contour.Append(ref block);
         if (result == (int)CcAppendResult.Ok) { ResultText.Text = StatusMessage((CcStatus)contour.Status(contour.Size - 1)); RefreshLists(); RefreshKindComboBox(); }
-        else { ResultText.Text = AppendMessage((CcAppendResult)result); if (result == (int)CcAppendResult.Ambiguous) RefreshLists(); }
+        else
+        {
+            ResultText.Text = AppendMessage((CcAppendResult)result);
+            // При Ambiguous статус предыдущего менялся — список нужно обновить.
+            if (result == (int)CcAppendResult.Ambiguous) RefreshLists();
+        }
+        FocusFirstField();  // keyboard-only: после обработки фокус в первое поле
     }
 
     private bool BuildBlockFromInputs(out CcBlock block)
@@ -55,7 +78,7 @@ public partial class MainWindow : Window
     private bool TryField(TextBox box, string name, out CcField field) { field = new CcField(); if (string.IsNullOrWhiteSpace(box.Text)) return true; if (!double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)) { ResultText.Text = $"Поле «{name}» должно содержать число с точкой."; return false; } field = new CcField { Value = value, State = 1 }; return true; }
     private void RefreshLists() { BlocksList.Items.Clear(); for (int i = 0; i < contour.Size; i++) { CcBlock b = contour.Block(i); BlocksList.Items.Add(new { Number = i + 1, Kind = ((CcKind)b.Kind).ToString(), Status = StatusWord((CcStatus)contour.Status(i)), X = Format(b.X), Z = Format(b.Z) }); } List<string> lines = new(); for (int i = 0; i < contour.OutputCount; i++) lines.Add(contour.OutputLine(i)); OutputTextBox.Text = string.Join(Environment.NewLine, lines); }
     private void Clear_Click(object sender, RoutedEventArgs e) {
-        contour.Clear(); RefreshLists(); RefreshKindComboBox();
+        contour.Clear(); RefreshLists(); RefreshKindComboBox(); FocusFirstField();
         foreach (var tb in FindVisualChildren<TextBox>(this)) tb.Clear();
         ResultText.Text = "Контур очищен.";  // находка З5: поля ввода тоже очищаются
     }
@@ -67,6 +90,24 @@ public partial class MainWindow : Window
             foreach (var sub in FindVisualChildren<T>(child)) yield return sub;
         }
     }
+    // Фокус в первое поле ввода текущего типа блока (keyboard-only: после
+    // добавления или очистки пользователь сразу вводит следующий блок).
+    private void FocusFirstField()
+    {
+        if (KindComboBox.SelectedItem is not ComboBoxItem item) return;
+        var tag = (string)item.Tag;
+        TextBox? target = tag switch
+        {
+            "point" => XTextBox,
+            "line" => LineXTextBox,
+            "hline" => HLineZTextBox,
+            "vline" => VLineXTextBox,
+            "arc" => ArcXTextBox,
+            _ => null
+        };
+        target?.Focus();
+    }
+
     private static string Format(CcField f) => f.State == 0 ? "—" : f.Value.ToString("G", CultureInfo.InvariantCulture);
     private static string StatusWord(CcStatus s) => s switch { CcStatus.Solved => "решён", CcStatus.Multiple => "несколько решений", CcStatus.Underdetermined => "мало данных", _ => "противоречие" };
     private static string StatusMessage(CcStatus s) => s switch { CcStatus.Solved => "Добавлено. Блок решён.", CcStatus.Underdetermined => "Добавлено. Данных мало — блок будет доопределён следующим шагом.", CcStatus.Multiple => "Добавлено. Несколько решений — уточните ввод (например, измените радиус/длину).", _ => "Противоречивые данные: решения нет. Блок не добавлен." };
