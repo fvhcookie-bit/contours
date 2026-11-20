@@ -23,4 +23,14 @@ enum class IntersectStatus {
 IntersectStatus intersectLineLine(Point startA, double angleARad, Point startB, double angleBRad,
                                   std::vector<Point> &out);
 
+// Пересекает луч с окружностью по формулам L1–L5 из
+// docs/GEOMETRY_REFERENCE.md, §6.2. Радиус должен быть положительным;
+// в out попадают только корни, лежащие на луче, в порядке параметра s.
+IntersectStatus intersectLineArc(Point startA, double angleARad, Point center, double radius,
+                                 std::vector<Point> &out);
+
+// Та же геометрия с дугой-носителем первым аргументом.
+IntersectStatus intersectArcLine(Point center, double radius, Point startA, double angleARad,
+                                 std::vector<Point> &out);
+
 }  // namespace contour
