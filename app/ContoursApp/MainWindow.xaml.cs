@@ -42,12 +42,12 @@ public partial class MainWindow : Window
         block = new CcBlock();
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return false;
         string tag = (string)item.Tag; block.Kind = tag == "point" ? 0 : tag == "arc" ? 2 : 1;
-        TextBox? x = tag switch { "point" => XTextBox, "line" => LineXTextBox, "hline" => HLineXTextBox, "arc" => ArcXTextBox, _ => null };
-        TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "vline" => VLineZTextBox, "arc" => ArcZTextBox, _ => null };
+        TextBox? x = tag switch { "point" => XTextBox, "line" => LineXTextBox, "vline" => VLineXTextBox, "arc" => ArcXTextBox, _ => null };
+        TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "hline" => HLineZTextBox, "arc" => ArcZTextBox, _ => null };
         if (x != null && !TryField(x, "X", out block.X)) return false;
         if (z != null && !TryField(z, "Z", out block.Z)) return false;
         if (tag == "line") return TryField(LengthTextBox, "Длина", out block.Line.Length) && TryField(A1TextBox, "a1", out block.Line.A1) && TryField(A2TextBox, "a2", out block.Line.A2);
-        if (tag == "hline" || tag == "vline") { TextBox length = tag == "hline" ? HLengthTextBox : VLengthTextBox; if (!TryField(length, "Длина", out block.Line.Length)) return false; block.Line.A1 = new CcField { Value = tag == "hline" ? 90 : 0, State = 1 }; if (tag == "hline") block.Z = new CcField { State = (int)CcFieldState.Unset }; else block.X = new CcField { State = (int)CcFieldState.Unset }; return true; }
+        if (tag == "hline" || tag == "vline") { TextBox length = tag == "hline" ? HLengthTextBox : VLengthTextBox; if (!TryField(length, "Длина", out block.Line.Length)) return false; block.Line.A1 = new CcField { Value = tag == "hline" ? 0 : 90, State = 1 }; if (tag == "hline") block.X = new CcField { State = (int)CcFieldState.Unset }; else block.Z = new CcField { State = (int)CcFieldState.Unset }; return true; }
         if (tag == "arc") { if (!TryField(RadiusTextBox, "Радиус", out block.Radius) || !TryField(ITextBox, "I", out block.Arc.I) || !TryField(KTextBox, "K", out block.Arc.K) || !TryField(B1TextBox, "b1", out block.Arc.B1) || !TryField(B2TextBox, "b2", out block.Arc.B2)) return false; block.Arc.Direction = DirectionComboBox.SelectedIndex; }
         return true;
     }
