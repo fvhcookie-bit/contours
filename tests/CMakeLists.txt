@@ -19,6 +19,7 @@ add_executable(core_tests
     block_line_solver_test.cpp
     block_arc_solver_test.cpp
     intersection_test.cpp
+    contour2_test.cpp
     point_test.cpp
     contour_test.cpp
     arc_test.cpp
