@@ -19,6 +19,11 @@ pwsh -NoProfile -File .\scripts\lint.ps1                 # формат + ста
 pwsh -NoProfile -File .\scripts\cve-audit.ps1            # аудит зависимостей (Q-08, еженедельно)
 ```
 
+Единая точка быстрой проверки (секреты + диф + сборка/тесты + формат/анализ):
+`pwsh -NoProfile -File .\scripts\check.ps1`. CVE-аудит в неё не входит —
+еженедельный запуск отдельно.
+
+
 `lint.ps1` проверяет формат по `.clang-format` и выполняет clang-tidy по
 `.clang-tidy` (профиль стандарта); для него нужна конфигурация сборки с
 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` (уже настроена). Автоисправление
