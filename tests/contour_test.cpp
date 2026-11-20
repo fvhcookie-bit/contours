@@ -300,3 +300,60 @@ TEST(Contour, Example6LengthAngle) {
     EXPECT_EQ(contour.block(1).x.state, FieldState::Computed);
     EXPECT_EQ(contour.block(1).z.state, FieldState::Computed);
 }
+
+TEST(Contour, AmbiguousRayMeetsCircle) {
+    // Доопределение с двумя корнями: луч 45° из (0,0) пересекает
+    // окружность-носитель дуги (центр (10,−2), R=10) в двух точках
+    // (0.2583; 0.2583) и (7.7417; 7.7417) → Multiple, append возвращает
+    // Ambiguous, дуга не добавлена (выбор варианта — уровень выше).
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element ray;
+    ray.kind = ElementKind::Line;
+    ray.line.a1 = given(45.0);
+    ASSERT_EQ(contour.append(ray), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.arc.i = given(10.0);
+    arc.arc.k = given(-2.0);
+    arc.radius = given(10.0);
+    EXPECT_EQ(contour.append(arc), AppendResult::Ambiguous);
+    EXPECT_EQ(contour.size(), 2u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+}
+
+TEST(Contour, ArcOver180ViaCarrier) {
+    // Дуга-носитель (центр (10,0), R=10) без конца доопределяется линией
+    // с явным концом (18.6603, 0) под 0°: обратный луч (180°) из конца
+    // пересекает окружность в (18.6603, −5); второй корень за началом луча.
+    // Размах дуги против часовой: радиал начала −90°, конца 120° → 210° > 180°.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.arc.i = given(10.0);
+    arc.arc.k = given(0.0);
+    arc.radius = given(10.0);
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.x = given(18.6603);
+    line.z = given(0.0);
+    line.line.a1 = given(0.0);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 18.6603, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, -5.0, 0.001);
+    EXPECT_EQ(contour.block(1).x.state, FieldState::Computed);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).z.value, 0.0, 0.001);
+}
