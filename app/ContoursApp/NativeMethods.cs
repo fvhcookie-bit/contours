@@ -90,6 +90,18 @@ internal sealed class SafeContour : IDisposable
 
     public int Append(ref CcBlock block) => NativeMethods.ContourAppend(handle, ref block);
     public int Size => NativeMethods.ContourSize(handle);
+    public int Status(int index) => NativeMethods.ContourStatus(handle, index);
+    public CcBlock Block(int index) => NativeMethods.ContourBlock(handle, index);
+    public int OutputCount => NativeMethods.ContourOutputCount(handle);
+    public string OutputLine(int index)
+    {
+        int length = NativeMethods.ContourOutputLine(handle, index, null, 0);
+        if (length < 0) return string.Empty;  // некорректный index/хэндл — не давать упасть
+        byte[] buffer = new byte[length + 1];
+        int written = NativeMethods.ContourOutputLine(handle, index, buffer, buffer.Length);
+        return System.Text.Encoding.ASCII.GetString(buffer, 0, written);
+    }
+    public void Clear() => NativeMethods.ContourClear(handle);
 
     public void Dispose()
     {
