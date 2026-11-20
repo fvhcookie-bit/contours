@@ -1,3 +1,4 @@
+// Решатель линии на единой модели блока (D-020, D-021).
 #include "line_solver.h"
 
 #include <cmath>
@@ -12,40 +13,37 @@ double toRadians(double degrees) {
     return degrees * kPi / 180.0;
 }
 
-// Направление линии в радианах: угол от оси Z, против часовой — положительный.
-// Если задан a1 — берём его. Если задан a2 — складываем с углом предыдущего элемента.
-// Возвращает false, если направление определить нельзя.
-bool lineAngle(const Line &line, const LineContext &ctx, double &out) {
-    if (line.a1.hasValue()) {
-        out = toRadians(line.a1.value);
+bool lineAngle(const Element &block, const LineContext &context, double &out) {
+    if (block.line.a1.hasValue()) {
+        out = toRadians(block.line.a1.value);
         return true;
     }
-    if (line.a2.hasValue()) {
-        out = ctx.previousAngle + toRadians(line.a2.value);
+    if (block.line.a2.hasValue()) {
+        out = context.previousAngle + toRadians(block.line.a2.value);
         return true;
     }
     return false;
 }
 
-// Проверяет противоречие: заданы длина и угол, но конечная точка тоже задана
-// и не совпадает с вычисленной.
-bool contradictions(const Line &line, const LineContext &ctx) {
-    if (!line.length.hasValue()) {
+bool contradictsEndpoint(const Element &block, const LineContext &context) {
+    if (!block.line.length.hasValue()) {
         return false;
     }
-    double angle = 0.0;
-    if (!lineAngle(line, ctx, angle)) {
+
+    double angleRad = 0.0;
+    if (!lineAngle(block, context, angleRad)) {
         return false;
     }
-    if (line.x.hasValue() || line.z.hasValue()) {
-        const double dx = line.length.value * std::sin(angle);
-        const double dz = line.length.value * std::cos(angle);
-        const double ex = ctx.start.x + dx;
-        const double ez = ctx.start.z + dz;
-        if (line.x.hasValue() && !nearlyEqual(ex, line.x.value)) {
+
+    if (block.x.hasValue() || block.z.hasValue()) {
+        const double dx = block.line.length.value * std::sin(angleRad);
+        const double dz = block.line.length.value * std::cos(angleRad);
+        const double endX = context.start.x + dx;
+        const double endZ = context.start.z + dz;
+        if (block.x.hasValue() && !nearlyEqual(endX, block.x.value)) {
             return true;
         }
-        if (line.z.hasValue() && !nearlyEqual(ez, line.z.value)) {
+        if (block.z.hasValue() && !nearlyEqual(endZ, block.z.value)) {
             return true;
         }
     }
@@ -54,110 +52,113 @@ bool contradictions(const Line &line, const LineContext &ctx) {
 
 }  // namespace
 
-LineSolveResult solveLine(Line line, LineContext context) {
-    LineSolveResult result;
+SolveResult solveLine(const Element &block, const LineContext &context) {
+    SolveResult result;
 
-    const bool hasX = line.x.hasValue();
-    const bool hasZ = line.z.hasValue();
-    const bool hasLen = line.length.hasValue();
-    const bool hasAngle = line.a1.hasValue() || line.a2.hasValue();
+    const bool hasX = block.x.hasValue();
+    const bool hasZ = block.z.hasValue();
+    const bool hasLength = block.line.length.hasValue();
+    const bool hasA1 = block.line.a1.hasValue();
+    const bool hasA2 = block.line.a2.hasValue();
+    const bool hasAngle = hasA1 || hasA2;
 
-    // Противоречие проверяем первым: заданные длина и угол не сходятся
-    // с заданной конечной точкой.
-    if (contradictions(line, context)) {
+    // D-024 запрещает задавать оба угла одновременно.
+    if (hasA1 && hasA2) {
         result.status = SolveStatus::Contradiction;
         return result;
     }
 
-    // Случай 1: задана конечная точка (обе координаты) — решено сразу.
-    if (hasX && hasZ) {
-        result.status = SolveStatus::Solved;
-        result.end = Point{line.x.value, line.z.value};
+    // Противоречие проверяется первым: длина и угол не сходятся с P2.
+    if (contradictsEndpoint(block, context)) {
+        result.status = SolveStatus::Contradiction;
         return result;
     }
 
-    // Случай 2: задана длина и угол — вычислить точку однозначно.
-    if (hasLen && hasAngle) {
-        double angle = 0.0;
-        lineAngle(line, context, angle);
-        const double dx = line.length.value * std::sin(angle);
-        const double dz = line.length.value * std::cos(angle);
+    // Задана конечная точка — решено сразу.
+    if (hasX && hasZ) {
+        result.status = SolveStatus::Solved;
+        result.end = Point{block.x.value, block.z.value};
+        return result;
+    }
+
+    // Заданы длина и угол — конечная точка вычисляется однозначно.
+    if (hasLength && hasAngle) {
+        double angleRad = 0.0;
+        lineAngle(block, context, angleRad);
+        const double dx = block.line.length.value * std::sin(angleRad);
+        const double dz = block.line.length.value * std::cos(angleRad);
         result.status = SolveStatus::Solved;
         result.end = Point{context.start.x + dx, context.start.z + dz};
         return result;
     }
 
-    // Случай 3: задана одна координата и длина — два возможных направления.
-    // dX = L*sin(a), dZ = L*cos(a). Одна координата фиксирует sin или cos,
-    // что даёт два угла (симметричных), то есть две возможные точки.
-    if (hasLen && (hasX != hasZ)) {
-        const double L = line.length.value;
-        if (L <= 0.0) {
+    // Одна координата и длина дают два возможных направления.
+    if (hasLength && (hasX != hasZ)) {
+        const double length = block.line.length.value;
+        if (length <= 0.0) {
             result.status = SolveStatus::Contradiction;
             return result;
         }
+
         double ratio = 0.0;
         if (hasX) {
-            const double dx = line.x.value - context.start.x;
-            ratio = dx / L;  // sin(a) = dx / L
+            ratio = (block.x.value - context.start.x) / length;
         } else {
-            const double dz = line.z.value - context.start.z;
-            ratio = dz / L;  // cos(a) = dz / L
+            ratio = (block.z.value - context.start.z) / length;
         }
         if (ratio < -1.0 || ratio > 1.0) {
-            // Нельзя достичь такой координаты с такой длиной.
             result.status = SolveStatus::Contradiction;
             return result;
         }
-        // Два угла: a и (π - a) для sin, либо ±a для cos.
+
         result.status = SolveStatus::Multiple;
         if (hasX) {
-            const double a1 = std::asin(ratio);
-            const double a2 = kPi - a1;
-            result.solutions.push_back(Point{line.x.value, context.start.z + L * std::cos(a1)});
-            result.solutions.push_back(Point{line.x.value, context.start.z + L * std::cos(a2)});
+            const double angle1 = std::asin(ratio);
+            const double angle2 = kPi - angle1;
+            result.solutions.push_back(
+                Point{block.x.value, context.start.z + length * std::cos(angle1)});
+            result.solutions.push_back(
+                Point{block.x.value, context.start.z + length * std::cos(angle2)});
         } else {
-            const double a1 = std::acos(ratio);
-            const double a2 = -a1;
-            result.solutions.push_back(Point{context.start.x + L * std::sin(a1), line.z.value});
-            result.solutions.push_back(Point{context.start.x + L * std::sin(a2), line.z.value});
+            const double angle1 = std::acos(ratio);
+            const double angle2 = -angle1;
+            result.solutions.push_back(
+                Point{context.start.x + length * std::sin(angle1), block.z.value});
+            result.solutions.push_back(
+                Point{context.start.x + length * std::sin(angle2), block.z.value});
         }
         return result;
     }
 
-    // Случай 4: задана одна координата и угол — вторая координата
-    // вычисляется однозначно, если угол не нулевой относительно оси.
+    // Одна координата и угол дают вторую координату однозначно.
     if (hasAngle && (hasX != hasZ)) {
-        double angle = 0.0;
-        lineAngle(line, context, angle);
+        double angleRad = 0.0;
+        lineAngle(block, context, angleRad);
         if (hasX) {
-            // dX = L*sin(a) → L = dX/sin(a), затем dZ = L*cos(a).
-            const double s = std::sin(angle);
-            if (nearlyEqual(s, 0.0)) {
-                // Угол вдоль Z: X не меняется, заданный X противоречит.
+            const double sine = std::sin(angleRad);
+            if (nearlyEqual(sine, 0.0)) {
                 result.status = SolveStatus::Contradiction;
                 return result;
             }
-            const double dx = line.x.value - context.start.x;
-            const double L = dx / s;
+            const double dx = block.x.value - context.start.x;
+            const double length = dx / sine;
             result.status = SolveStatus::Solved;
-            result.end = Point{line.x.value, context.start.z + L * std::cos(angle)};
+            result.end = Point{block.x.value, context.start.z + length * std::cos(angleRad)};
             return result;
         }
-        // hasZ
-        const double c = std::cos(angle);
-        if (nearlyEqual(c, 0.0)) {
+
+        const double cosine = std::cos(angleRad);
+        if (nearlyEqual(cosine, 0.0)) {
             result.status = SolveStatus::Contradiction;
             return result;
         }
-        const double dz = line.z.value - context.start.z;
-        const double L = dz / c;
+        const double dz = block.z.value - context.start.z;
+        const double length = dz / cosine;
         result.status = SolveStatus::Solved;
-        result.end = Point{context.start.x + L * std::sin(angle), line.z.value};
+        result.end = Point{context.start.x + length * std::sin(angleRad), block.z.value};
         return result;
     }
 
-    // Недостаточно данных.
     result.status = SolveStatus::Underdetermined;
     return result;
 }

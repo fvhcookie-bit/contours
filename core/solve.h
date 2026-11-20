@@ -8,7 +8,7 @@
 namespace contour {
 
 // Статус решения блока (D-007, D-020).
-enum class BlockSolveStatus {
+enum class SolveStatus {
     Solved,           // решение однозначно
     Multiple,         // несколько решений — нужен выбор (варианты в solutions)
     Underdetermined,  // данных пока мало — можно доопределить
@@ -17,8 +17,8 @@ enum class BlockSolveStatus {
 
 // Результат решения блока. Поля center и radius предназначены для решателя
 // дуги; решатель линии их не заполняет (D-020, D-021).
-struct BlockSolveResult {
-    BlockSolveStatus status = BlockSolveStatus::Underdetermined;
+struct SolveResult {
+    SolveStatus status = SolveStatus::Underdetermined;
     Point end;                     // конечная точка P2 (при Solved)
     std::vector<Point> solutions;  // варианты P2 (при Multiple)
     Point center;                  // центр дуги (при Solved, для дуги)

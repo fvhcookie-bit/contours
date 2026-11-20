@@ -15,17 +15,13 @@ set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 add_executable(core_tests
-    block_test.cpp
-    block_line_solver_test.cpp
-    block_arc_solver_test.cpp
-    intersection_test.cpp
-    contour2_test.cpp
-    output_test.cpp
-    point_test.cpp
+    element_test.cpp
     contour_test.cpp
-    arc_test.cpp
+    intersection_test.cpp
     arc_solver_test.cpp
     line_solver_test.cpp
+    output_test.cpp
+    point_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE

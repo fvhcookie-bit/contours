@@ -1,137 +1,164 @@
+// Решатель дуги на единой модели блока (D-020, D-021).
 #include "arc_solver.h"
-
-#include "arc_geom.h"
 
 #include <cmath>
 
 namespace contour {
 
 namespace {
+
 constexpr double kPi = 3.14159265358979323846;
+
+enum class ArcCase {
+    Impossible,
+    One,
+    Two,
+};
+
+double halfChord(Point start, Point end) {
+    const double dx = end.x - start.x;
+    const double dz = end.z - start.z;
+    return std::sqrt(dx * dx + dz * dz) / 2.0;
+}
+
+ArcCase arcCase(Point start, Point end, double radius) {
+    if (nearlyEqual(start, end)) {
+        return ArcCase::Impossible;
+    }
+    const double half = halfChord(start, end);
+    if (radius < half) {
+        return ArcCase::Impossible;
+    }
+    if (nearlyEqual(radius, half)) {
+        return ArcCase::One;
+    }
+    return ArcCase::Two;
+}
+
+Point arcCenter(Point start, Point end, double radius, bool centerOnLeft) {
+    const double dx = end.x - start.x;
+    const double dz = end.z - start.z;
+    const double half = halfChord(start, end);
+    const double distance = half * 2.0;
+    const double midX = start.x + dx / 2.0;
+    const double midZ = start.z + dz / 2.0;
+    const double height = std::sqrt(radius * radius - half * half);
+    const double nx = -dz / distance;
+    const double nz = dx / distance;
+    const double sign = centerOnLeft ? 1.0 : -1.0;
+    return Point{midX + sign * nx * height, midZ + sign * nz * height};
+}
+
 }  // namespace
 
-ArcSolveResult solveArc(Arc arc, ArcContext context) {
-    ArcSolveResult result;
+SolveResult solveArc(const Element &block, const ArcContext &context) {
+    SolveResult result;
 
-    const bool hasX = arc.x.hasValue();
-    const bool hasZ = arc.z.hasValue();
-    const bool hasR = arc.radius.hasValue();
-    const bool hasI = arc.i.hasValue();
-    const bool hasK = arc.k.hasValue();
+    const bool hasX = block.x.hasValue();
+    const bool hasZ = block.z.hasValue();
+    const bool hasRadius = block.radius.hasValue();
+    const bool hasI = block.arc.i.hasValue();
+    const bool hasK = block.arc.k.hasValue();
     const bool hasEnd = hasX && hasZ;
     const bool hasCenter = hasI && hasK;
 
     // Случай 1: заданы конечная точка и центр.
-    // Радиус = расстояние от центра до конечной точки (и до начальной — совпадает).
     if (hasEnd && hasCenter) {
-        const Point center{arc.i.value, arc.k.value};
-        const double dx = arc.x.value - center.x;
-        const double dz = arc.z.value - center.z;
-        const double r1 = std::sqrt(dx * dx + dz * dz);
+        const Point center{block.arc.i.value, block.arc.k.value};
+        const double dx = block.x.value - center.x;
+        const double dz = block.z.value - center.z;
+        const double endRadius = std::sqrt(dx * dx + dz * dz);
         const double sx = context.start.x - center.x;
         const double sz = context.start.z - center.z;
-        const double r2 = std::sqrt(sx * sx + sz * sz);
-        if (!nearlyEqual(r1, r2)) {
-            // Начальная и конечная точки на разном расстоянии от центра —
-            // одна дуга их обе охватить не может.
-            result.status = ArcSolveStatus::Contradiction;
+        const double startRadius = std::sqrt(sx * sx + sz * sz);
+        if (!nearlyEqual(endRadius, startRadius)) {
+            result.status = SolveStatus::Contradiction;
             return result;
         }
-        // Если радиус задан, он должен согласовываться с расстоянием центр→точка.
-        if (hasR && !nearlyEqual(r1, arc.radius.value)) {
-            result.status = ArcSolveStatus::Contradiction;
+        if (hasRadius && !nearlyEqual(endRadius, block.radius.value)) {
+            result.status = SolveStatus::Contradiction;
             return result;
         }
-        result.status = ArcSolveStatus::Solved;
+        result.status = SolveStatus::Solved;
         result.center = center;
-        result.end = Point{arc.x.value, arc.z.value};
-        result.radius = r1;
+        result.end = Point{block.x.value, block.z.value};
+        result.radius = endRadius;
         return result;
     }
 
     // Случай 2: заданы конечная точка и радиус.
-    // Геометрия как в arc_geom: 0/1/2 возможных центра.
-    if (hasEnd && hasR) {
-        const Point end{arc.x.value, arc.z.value};
+    if (hasEnd && hasRadius) {
+        const Point end{block.x.value, block.z.value};
 
-        // Полный круг: конечная точка совпадает с начальной (P2 = P1, №27/29).
-        // Требует радиус и центр.
+        // Полный круг требует совпадения P2 с P1 и заданного центра.
         if (nearlyEqual(end, context.start) && hasCenter) {
-            const Point center{arc.i.value, arc.k.value};
+            const Point center{block.arc.i.value, block.arc.k.value};
             const double dx = context.start.x - center.x;
             const double dz = context.start.z - center.z;
-            const double r = std::sqrt(dx * dx + dz * dz);
-            if (!nearlyEqual(r, arc.radius.value)) {
-                result.status = ArcSolveStatus::Contradiction;
+            const double radius = std::sqrt(dx * dx + dz * dz);
+            if (!nearlyEqual(radius, block.radius.value)) {
+                result.status = SolveStatus::Contradiction;
                 return result;
             }
-            result.status = ArcSolveStatus::Solved;
+            result.status = SolveStatus::Solved;
             result.center = center;
-            result.end = context.start;  // конец совпадает с началом
-            result.radius = r;
+            result.end = context.start;
+            result.radius = radius;
             return result;
         }
 
-        const ArcCase c = arcCase(context.start, end, arc.radius.value);
-        if (c == ArcCase::Impossible) {
-            result.status = ArcSolveStatus::Contradiction;
+        const ArcCase arcCaseResult = arcCase(context.start, end, block.radius.value);
+        if (arcCaseResult == ArcCase::Impossible) {
+            result.status = SolveStatus::Contradiction;
             return result;
         }
-        if (c == ArcCase::One) {
-            const Point center = arcCenter(context.start, end, arc.radius.value, true);
-            result.status = ArcSolveStatus::Solved;
+        if (arcCaseResult == ArcCase::One) {
+            const Point center = arcCenter(context.start, end, block.radius.value, true);
+            result.status = SolveStatus::Solved;
             result.center = center;
             result.end = end;
-            result.radius = arc.radius.value;
+            result.radius = block.radius.value;
             return result;
         }
-        // Два центра — нужен выбор стороны.
-        result.status = ArcSolveStatus::Multiple;
+
+        // Два центра отличаются стороной хорды; варианты P2 не нужны.
+        result.status = SolveStatus::Multiple;
         return result;
     }
 
     // Случай 3: задан центр и угол раскрытия b2.
-    // Конечная точка = поворот начальной точки вокруг центра на угол b2
-    // в направлении обхода. Радиус (если задан) проверяется на согласованность.
-    if (hasCenter && arc.b2.hasValue()) {
-        const Point center{arc.i.value, arc.k.value};
+    if (hasCenter && block.arc.b2.hasValue()) {
+        const Point center{block.arc.i.value, block.arc.k.value};
         const double sx = context.start.x - center.x;
         const double sz = context.start.z - center.z;
-        const double r = std::sqrt(sx * sx + sz * sz);
+        const double radius = std::sqrt(sx * sx + sz * sz);
 
-        if (hasR && !nearlyEqual(r, arc.radius.value)) {
-            result.status = ArcSolveStatus::Contradiction;
+        if (hasRadius && !nearlyEqual(radius, block.radius.value)) {
+            result.status = SolveStatus::Contradiction;
             return result;
         }
 
-        // Направление обхода: по часовой — поворот на −b2.
-        double sweep = arc.b2.value;
-        const double sign = (arc.direction == ArcDirection::Clockwise) ? -1.0 : 1.0;
-        sweep *= sign;
-        sweep = sweep * kPi / 180.0;  // градусы → радианы
+        const double sign = (block.arc.direction == ArcDirection::Clockwise) ? -1.0 : 1.0;
+        const double sweep = sign * block.arc.b2.value * kPi / 180.0;
+        const double cosSweep = std::cos(sweep);
+        const double sinSweep = std::sin(sweep);
+        const double endX = center.x + sx * cosSweep - sz * sinSweep;
+        const double endZ = center.z + sx * sinSweep + sz * cosSweep;
 
-        const double cosT = std::cos(sweep);
-        const double sinT = std::sin(sweep);
-        const double ex = center.x + sx * cosT - sz * sinT;
-        const double ez = center.z + sx * sinT + sz * cosT;
-
-        result.status = ArcSolveStatus::Solved;
+        result.status = SolveStatus::Solved;
         result.center = center;
-        result.end = Point{ex, ez};
-        result.radius = r;
+        result.end = Point{endX, endZ};
+        result.radius = radius;
         return result;
     }
 
-    // Случай 4: задан центр и радиус — конечная точка ещё не определена.
-    // Это не обязательно полный круг: может быть дугой с незаданной конечной
-    // точкой (доопределяется углом b2, который уже проверен выше).
-    if (hasCenter && hasR) {
-        result.status = ArcSolveStatus::Underdetermined;
+    // Случай 4: центр и радиус известны, но конечная точка ещё нет.
+    if (hasCenter && hasRadius) {
+        result.status = SolveStatus::Underdetermined;
         return result;
     }
 
-    // Остальные комбинации — недостаточно данных или поэтапно не реализовано.
-    result.status = ArcSolveStatus::Underdetermined;
+    result.status = SolveStatus::Underdetermined;
     return result;
 }
 

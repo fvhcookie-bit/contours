@@ -4,9 +4,9 @@
 #include "core/output.h"
 
 using contour::AppendResult;
-using contour::Block;
-using contour::BlockKind;
-using contour::Contour2;
+using contour::Contour;
+using contour::Element;
+using contour::ElementKind;
 using contour::Field;
 using contour::FieldState;
 using contour::formatContour;
@@ -20,17 +20,17 @@ Field given(double value) {
     return field;
 }
 
-Block point(double x, double z) {
-    Block block;
-    block.kind = BlockKind::Point;
+Element point(double x, double z) {
+    Element block;
+    block.kind = ElementKind::Point;
     block.x = given(x);
     block.z = given(z);
     return block;
 }
 
-Block lineToEnd(double x, double z) {
-    Block block;
-    block.kind = BlockKind::Line;
+Element lineToEnd(double x, double z) {
+    Element block;
+    block.kind = ElementKind::Line;
     block.x = given(x);
     block.z = given(z);
     return block;
@@ -39,7 +39,7 @@ Block lineToEnd(double x, double z) {
 }  // namespace
 
 TEST(Output, Example1Chain) {
-    Contour2 contour;
+    Contour contour;
     ASSERT_EQ(contour.append(point(40.0, 0.0)), AppendResult::Ok);
     ASSERT_EQ(contour.append(lineToEnd(30.0, -10.0)), AppendResult::Ok);
     ASSERT_EQ(contour.append(lineToEnd(20.0, -15.0)), AppendResult::Ok);
@@ -51,11 +51,11 @@ TEST(Output, Example1Chain) {
 }
 
 TEST(Output, Example2Arc) {
-    Contour2 contour;
+    Contour contour;
     ASSERT_EQ(contour.append(point(20.0, 0.0)), AppendResult::Ok);
 
-    Block arc;
-    arc.kind = BlockKind::Arc;
+    Element arc;
+    arc.kind = ElementKind::Arc;
     arc.x = given(20.0);
     arc.z = given(-20.0);
     arc.radius = given(10.0);
@@ -68,11 +68,11 @@ TEST(Output, Example2Arc) {
 }
 
 TEST(Output, PartialWhenUnderdetermined) {
-    Contour2 contour;
+    Contour contour;
     ASSERT_EQ(contour.append(point(10.0, 0.0)), AppendResult::Ok);
 
-    Block line;
-    line.kind = BlockKind::Line;
+    Element line;
+    line.kind = ElementKind::Line;
     line.line.length = given(15.0);
     ASSERT_EQ(contour.append(line), AppendResult::Ok);
 
@@ -82,11 +82,11 @@ TEST(Output, PartialWhenUnderdetermined) {
 }
 
 TEST(Output, StopsBeforeMultiple) {
-    Contour2 contour;
+    Contour contour;
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
 
-    Block arc;
-    arc.kind = BlockKind::Arc;
+    Element arc;
+    arc.kind = ElementKind::Arc;
     arc.x = given(20.0);
     arc.z = given(0.0);
     arc.radius = given(15.0);
@@ -98,16 +98,16 @@ TEST(Output, StopsBeforeMultiple) {
 }
 
 TEST(Output, EmptyContour) {
-    const Contour2 contour;
+    const Contour contour;
     EXPECT_TRUE(formatContour(contour).empty());
 }
 
 TEST(Output, NumberFormatting) {
-    Contour2 contour;
+    Contour contour;
     ASSERT_EQ(contour.append(point(10.0, 0.0)), AppendResult::Ok);
 
-    Block line;
-    line.kind = BlockKind::Line;
+    Element line;
+    line.kind = ElementKind::Line;
     line.line.length = given(20.0);
     line.line.a1 = given(30.0);
     ASSERT_EQ(contour.append(line), AppendResult::Ok);

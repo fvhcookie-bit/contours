@@ -20,16 +20,16 @@ std::string formatNumber(double value) {
 
 }  // namespace
 
-std::vector<std::string> formatContour(const Contour2 &contour) {
+std::vector<std::string> formatContour(const Contour &contour) {
     std::vector<std::string> output;
     for (std::size_t index = 0; index < contour.size(); ++index) {
-        if (contour.statusOf(index) != BlockSolveStatus::Solved) {
+        if (contour.statusOf(index) != SolveStatus::Solved) {
             break;
         }
 
-        const Block current = contour.block(index);
+        const Element current = contour.block(index);
         const std::size_t number = index + 1;
-        if (current.kind == BlockKind::Line) {
+        if (current.kind == ElementKind::Line) {
             // Явно заданный конец последнего линейного блока является
             // конечной точкой списка. Вычисленный конец линии не создаёт
             // отдельной строки (уточнение тестов задачи 7).
@@ -39,10 +39,10 @@ std::vector<std::string> formatContour(const Contour2 &contour) {
             }
         }
 
-        const std::string prefix = current.kind == BlockKind::Arc ? "R" : "P";
+        const std::string prefix = current.kind == ElementKind::Arc ? "R" : "P";
         std::string line = prefix + std::to_string(number) + " - X" +
                            formatNumber(current.x.value) + " Z" + formatNumber(current.z.value);
-        if (current.kind == BlockKind::Arc) {
+        if (current.kind == ElementKind::Arc) {
             line += " R" + formatNumber(current.radius.value);
         }
         output.push_back(line);

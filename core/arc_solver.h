@@ -1,37 +1,20 @@
+// Решатель дуги на единой модели блока (D-020, D-021).
 #pragma once
 
-#include "arc.h"
+#include "element.h"
 #include "point.h"
-
-#include <vector>
-
-// Решатель дуги: по заданным полям находит центр, радиус и конечную точку.
-// Различает исходы согласно D-007 и D-020.
+#include "solve.h"
 
 namespace contour {
 
-// Исход решения дуги.
-enum class ArcSolveStatus {
-    Solved,           // дуга определена однозначно
-    Multiple,         // несколько решений — нужен выбор
-    Underdetermined,  // данных пока мало — можно доопределить
-    Contradiction,    // данные противоречивы — решения нет
-};
-
-// Результат решения дуги.
-struct ArcSolveResult {
-    ArcSolveStatus status = ArcSolveStatus::Underdetermined;
-    Point center;         // центр дуги (при Solved)
-    Point end;            // конечная точка (при Solved)
-    double radius = 0.0;  // радиус (при Solved)
-};
-
-// Контекст дуги: начальная точка (конец предыдущего элемента).
+// Контекст дуги: начальная точка, являющаяся концом предыдущего элемента.
 struct ArcContext {
     Point start{0.0, 0.0};
 };
 
-// Решает дугу. Заполняет вычисленные поля в arc, если они были пустыми.
-ArcSolveResult solveArc(Arc arc, ArcContext context);
+// Решает дугу по условиям блока. Вид блока здесь намеренно не проверяется:
+// контроль ElementKind выполняется уровнем контура. Поле arc.b1 не читается
+// (открытый вопрос 1 плана, D-011).
+SolveResult solveArc(const Element &element, const ArcContext &context);
 
 }  // namespace contour

@@ -11,13 +11,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(contour_core
     core/point.cpp
     core/contour.cpp
-    core/arc_geom.cpp
+    core/intersection.cpp
     core/arc_solver.cpp
     core/line_solver.cpp
-    core/block_line_solver.cpp
-    core/block_arc_solver.cpp
-    core/intersection.cpp
-    core/contour2.cpp
     core/output.cpp
 )
 

@@ -1,39 +1,21 @@
+// Решатель линии на единой модели блока (D-020, D-021).
 #pragma once
 
-#include "line.h"
+#include "element.h"
 #include "point.h"
-
-#include <vector>
-
-// Решатель линии: по заданным полям находит конечную точку.
-// Различает исходы согласно D-007 и D-020.
+#include "solve.h"
 
 namespace contour {
 
-// Исход решения линии.
-enum class SolveStatus {
-    Solved,           // конечная точка найдена однозначно
-    Multiple,         // несколько решений — нужен выбор (варианты в solutions)
-    Underdetermined,  // данных пока мало — можно доопределить
-    Contradiction,    // данные противоречивы — решения нет
-};
-
-// Результат решения линии.
-struct LineSolveResult {
-    SolveStatus status = SolveStatus::Underdetermined;
-    Point end;                     // конечная точка (при Solved)
-    std::vector<Point> solutions;  // варианты (при Multiple)
-};
-
-// Начало отрезка (конец предыдущего элемента) и его направление
-// (для угла a2, отсчитываемого от направления предыдущего элемента).
-// Направление задаётся углом в радианах в плоскости X(диаметр)/Z.
+// Начало отрезка и направление предыдущего элемента для угла a2.
+// Направление хранится в радианах в плоскости X/Z.
 struct LineContext {
-    Point start{0.0, 0.0};
+    Point start;                 // начало отрезка
     double previousAngle = 0.0;  // угол направления предыдущего элемента, рад
 };
 
-// Решает линию. Заполняет вычисленные поля в line, если они были пустыми.
-LineSolveResult solveLine(Line line, LineContext context);
+// Решает линию по условиям блока. Вид блока здесь намеренно не проверяется:
+// контроль ElementKind выполняется уровнем контура.
+SolveResult solveLine(const Element &element, const LineContext &context);
 
 }  // namespace contour
