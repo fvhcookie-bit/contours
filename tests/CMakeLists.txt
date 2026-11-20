@@ -21,6 +21,7 @@ add_executable(core_tests
     arc_solver_test.cpp
     line_solver_test.cpp
     output_test.cpp
+    contour_c_test.cpp
     point_test.cpp
 )
 

@@ -1,0 +1,73 @@
+// C ABI для контура геометрического ядра (D-026).
+#pragma once
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { CC_FIELD_UNSET = 0, CC_FIELD_GIVEN = 1, CC_FIELD_COMPUTED = 2 };
+enum { CC_KIND_POINT = 0, CC_KIND_LINE = 1, CC_KIND_ARC = 2 };
+enum { CC_DIR_CCW = 0, CC_DIR_CW = 1 };
+enum {
+    CC_STATUS_SOLVED = 0,
+    CC_STATUS_MULTIPLE = 1,
+    CC_STATUS_UNDERDETERMINED = 2,
+    CC_STATUS_CONTRADICTION = 3
+};
+enum {
+    CC_APPEND_OK = 0,
+    CC_APPEND_EMPTY = 1,
+    CC_APPEND_AMBIGUOUS = 2,
+    CC_APPEND_UNRESOLVED_PREVIOUS = 3,
+    CC_APPEND_CONTRADICTION = 4
+};
+
+typedef struct {
+    double value;
+    int state;
+} CCField;
+
+typedef struct {
+    double x;
+    double z;
+} CCPoint;
+
+typedef struct {
+    CCField length;
+    CCField a1;
+    CCField a2;
+} CCLineInput;
+
+typedef struct {
+    CCField i;
+    CCField k;
+    CCField b1;
+    CCField b2;
+    int direction;
+} CCArcInput;
+
+typedef struct {
+    int kind;
+    CCField x;
+    CCField z;
+    CCField radius;
+    CCLineInput line;
+    CCArcInput arc;
+} CCBlock;
+
+typedef struct ContourC ContourC;
+
+ContourC *contour_create(void);
+void contour_destroy(ContourC *handle);
+int contour_append(ContourC *handle, const CCBlock *block);
+int contour_size(ContourC *handle);
+int contour_status(ContourC *handle, int index);
+CCBlock contour_block(ContourC *handle, int index);
+CCPoint contour_start(ContourC *handle, int index);
+int contour_output_count(ContourC *handle);
+int contour_output_line(ContourC *handle, int index, char *buffer, int buffer_size);
+void contour_clear(ContourC *handle);
+
+#ifdef __cplusplus
+}
+#endif
