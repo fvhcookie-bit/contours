@@ -18,6 +18,7 @@ add_library(contour_core
     core/block_arc_solver.cpp
     core/intersection.cpp
     core/contour2.cpp
+    core/output.cpp
 )
 
 target_include_directories(contour_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
