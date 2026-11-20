@@ -357,3 +357,38 @@ TEST(Contour, ArcOver180ViaCarrier) {
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(2).z.value, 0.0, 0.001);
 }
+
+TEST(Contour, Example7BothDirectionsZ) {
+    // Пример 7: движение в +Z и в −Z — ядро не навязывает монотонное
+    // направление Z (D-004). Находка З2 аудита 2026-11-20.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(10.0, 0.0)), AppendResult::Ok);
+
+    ASSERT_EQ(contour.append(lineToEnd(20.0, 10.0)), AppendResult::Ok);
+    ASSERT_EQ(contour.append(lineToEnd(30.0, -5.0)), AppendResult::Ok);
+
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    // Начало второго отрезка — конец первого (непрерывность, D-005),
+    // движение было в +Z, затем в −Z.
+    EXPECT_NEAR(contour.startOf(1).z, 0.0, 0.001);
+    EXPECT_NEAR(contour.startOf(2).z, 10.0, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -5.0, 0.001);
+}
+
+TEST(Contour, NegativeXAllowed) {
+    // D-019: ядро допускает отрицательный X и X=0 — ограничения конкретного
+    // режима обработки не зашиваются в общее ядро. Находка З4 аудита.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(-20.0, 0.0)), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(0), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(0).x.value, -20.0, 0.001);
+
+    ASSERT_EQ(contour.append(lineToEnd(-45.0, 10.0)), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, -45.0, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, 10.0, 0.001);
+    EXPECT_NEAR(contour.startOf(1).x, -20.0, 0.001);
+}
