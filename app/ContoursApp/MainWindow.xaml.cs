@@ -11,6 +11,7 @@ public partial class MainWindow : Window
     private SafeContour contour;
     private int? editingIndex;   // номер блока в правке; null — обычное добавление
     private bool previewRunning; // защита от рекурсии: автозаполнение само вызывает TextChanged
+    private bool dmsSyncing;     // защита от повторного срабатывания при синхронизации галочек
 
     // Все поля ввода по именам: Collapsed-панели не входят в визуальное дерево,
     // поэтому обход FindVisualChildren их не видит — работаем через FindName.
@@ -51,6 +52,8 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Enter && BuildTab.IsSelected) { e.Handled = true; AddBlock_Click(sender, e); return; }
         if (e.Key == Key.Escape && editingIndex != null) { e.Handled = true; CancelEdit(); return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D && BuildTab.IsSelected)
+        { e.Handled = true; DmsModeCheckBox.IsChecked = !DmsMode; return; }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.N) { e.Handled = true; Clear_Click(sender, e); return; }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key >= Key.D1 && e.Key <= Key.D4) {
             int index = e.Key - Key.D1;
@@ -89,8 +92,9 @@ public partial class MainWindow : Window
 
     private void DmsMode_Changed(object sender, RoutedEventArgs e)
     {
-        if (A1DecGroup == null || A1DmsGroup == null) return;
+        if (dmsSyncing || A1DecGroup == null || A1DmsGroup == null) return;
         // Две галочки (у линий и у дуг) — одно состояние; синхронизируем без рекурсии.
+        dmsSyncing = true;
         previewRunning = true;
         try
         {
@@ -101,7 +105,7 @@ public partial class MainWindow : Window
             ResetAutoFields();
             ConvertAngleInputs(dms);
         }
-        finally { previewRunning = false; }
+        finally { dmsSyncing = false; previewRunning = false; }
         RefreshPreview();
     }
 
@@ -132,8 +136,8 @@ public partial class MainWindow : Window
             if (toDms)
             {
                 if (!double.TryParse(dec.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value)) continue;
-                (double dd, int mm, double ss) = SplitDms(value);
-                d.Text = DmsDegreesText(dd);
+                (double dd, int mm, double ss, bool neg) = SplitDms(value);
+                d.Text = DmsDegreesText(dd, neg);
                 m.Text = mm.ToString(CultureInfo.InvariantCulture);
                 s.Text = ss.ToString("0.####", CultureInfo.InvariantCulture);
                 dec.Clear();
@@ -153,14 +157,21 @@ public partial class MainWindow : Window
         value = 0;
         if (dText.Length == 0 && mText.Length == 0 && sText.Length == 0) return false;
         double d = 0, m = 0, s = 0;
-        if (dText.Length > 0 && !double.TryParse(dText, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return false;
-        if (mText.Length > 0 && (!double.TryParse(mText, NumberStyles.Float, CultureInfo.InvariantCulture, out m) || m < 0 || m >= 60)) return false;
-        if (sText.Length > 0 && (!double.TryParse(sText, NumberStyles.Float, CultureInfo.InvariantCulture, out s) || s < 0 || s >= 60)) return false;
-        value = Math.Sign(d) * (Math.Abs(d) + m / 60.0 + s / 3600.0);
+        bool negative = false;
+        if (dText.Length > 0)
+        {
+            string t = dText.Trim();
+            negative = t.StartsWith("-");  // −0°30′: знак нуля виден только в тексте
+            if (!double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return false;
+        }
+        if (mText.Length > 0 && (!double.TryParse(mText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out m) || m < 0 || m >= 60)) return false;
+        if (sText.Length > 0 && (!double.TryParse(sText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out s) || s < 0 || s >= 60)) return false;
+        double magnitude = Math.Abs(d) + m / 60.0 + s / 3600.0;
+        value = negative ? -magnitude : magnitude;
         return true;
     }
 
-    private static (double Degrees, int Minutes, double Seconds) SplitDms(double value)
+    private static (double Degrees, int Minutes, double Seconds, bool Negative) SplitDms(double value)
     {
         bool negative = value < 0;
         double abs = Math.Abs(value);
@@ -170,12 +181,12 @@ public partial class MainWindow : Window
         double seconds = Math.Round((minutesTotal - minutes) * 60.0, 4);
         if (seconds >= 60.0) { seconds = 0; minutes++; }
         if (minutes >= 60.0) { minutes -= 60.0; degrees++; }
-        return (negative ? -degrees : degrees, (int)minutes, seconds);
+        return (negative ? -degrees : degrees, (int)minutes, seconds, negative);
     }
 
-    private static string DmsDegreesText(double degrees)
+    private static string DmsDegreesText(double degrees, bool negative)
     {
-        if (degrees == 0 && Math.Sign(degrees) < 0) return "-0";  // −0°30′: знак не теряется
+        if (degrees == 0 && negative) return "-0";  // −0°30′: знак не теряется
         return degrees.ToString("0", CultureInfo.InvariantCulture);
     }
 
@@ -225,8 +236,8 @@ public partial class MainWindow : Window
         if (f.State != 1) { dec.Clear(); d.Clear(); m.Clear(); s.Clear(); return; }
         if (DmsMode)
         {
-            (double dd, int mm, double ss) = SplitDms(f.Value);
-            d.Text = DmsDegreesText(dd);
+            (double dd, int mm, double ss, bool neg) = SplitDms(f.Value);
+            d.Text = DmsDegreesText(dd, neg);
             m.Text = mm.ToString(CultureInfo.InvariantCulture);
             s.Text = ss.ToString("0.####", CultureInfo.InvariantCulture);
         }
@@ -430,12 +441,31 @@ public partial class MainWindow : Window
     {
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return;
         string tag = (string)item.Tag;
+        // Группы °/′/″, которые пользователь вводит прямо сейчас (любое поле
+        // непусто): их остальные поля не заполняются серым — иначе ввод
+        // градусов блокировал бы минуты и секунды (находка владельца).
+        var activeGroups = new System.Collections.Generic.HashSet<string>();
+        if (DmsMode)
+            foreach (string prefix in AnglePrefixes)
+                if (!AngleInputEmpty(prefix, dms: true)) activeGroups.Add(prefix);
         foreach (var (box, field) in FieldBoxes(tag, b))
         {
             if (box.IsReadOnly || !IsEmpty(box) || field.State == 0) continue;
+            string? group = AngleGroupOf(box);
+            if (group != null && activeGroups.Contains(group)) continue;
             string? text = AutoTextFor(box, field);
             if (text != null) MarkComputed(box, text);
         }
+    }
+
+    // Префикс DMS-группы, если поле принадлежит углу (A1/A2/B1/B2); иначе null.
+    private static string? AngleGroupOf(TextBox box)
+    {
+        foreach (string prefix in AnglePrefixes)
+            if (box.Name == prefix + "DTextBox" || box.Name == prefix + "MTextBox" ||
+                box.Name == prefix + "STextBox")
+                return prefix;
+        return null;
     }
 
     // Текст для серого поля: десятичное значение или часть DMS (D-030).
@@ -445,8 +475,8 @@ public partial class MainWindow : Window
             foreach (string prefix in AnglePrefixes)
             {
                 if (!box.Name.StartsWith(prefix, StringComparison.Ordinal) || box.Name == prefix + "TextBox") continue;
-                (double dd, int mm, double ss) = SplitDms(field.Value);
-                if (box.Name == prefix + "DTextBox") return DmsDegreesText(dd);
+                (double dd, int mm, double ss, bool neg) = SplitDms(field.Value);
+                if (box.Name == prefix + "DTextBox") return DmsDegreesText(dd, neg);
                 if (box.Name == prefix + "MTextBox") return mm.ToString(CultureInfo.InvariantCulture);
                 if (box.Name == prefix + "STextBox") return ss.ToString("0.####", CultureInfo.InvariantCulture);
             }
