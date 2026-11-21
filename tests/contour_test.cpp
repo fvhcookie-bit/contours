@@ -392,3 +392,42 @@ TEST(Contour, NegativeXAllowed) {
     EXPECT_NEAR(contour.block(1).z.value, 10.0, 0.001);
     EXPECT_NEAR(contour.startOf(1).x, -20.0, 0.001);
 }
+
+TEST(Contour, AxisAlignedLineExactCoordinates) {
+    // Находка владельца 2026-11-21 (наблюдение 5 приёмки): осевая линия a1=90
+    // считала конец через sin/cos, и «неизменяемая» координата уходила на
+    // ~1e-16 (2.0 → 1.9999999999999993). Снап осевых углов (U9/D-028) даёт
+    // точные координаты: «координата не меняется» означает точное равенство.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(2.0, 7.0)), AppendResult::Ok);
+
+    Element vertical;
+    vertical.kind = ElementKind::Line;
+    vertical.line.length = given(3.0);
+    vertical.line.a1 = given(90.0);  // вдоль X: X меняется, Z не меняется
+    ASSERT_EQ(contour.append(vertical), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+
+    EXPECT_EQ(contour.block(1).z.value, 7.0);  // ровно, не 6.999…93
+    EXPECT_EQ(contour.block(1).x.value, 5.0);  // ровно 2 + 3
+}
+
+TEST(Contour, AxisAlignedIntersectionExact) {
+    // Пересечение осевых носителей (снап в пересечениях, U9/D-028): точка
+    // соединения двух перпендикулярных лучей точна в обеих координатах.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(1.0, 2.0)), AppendResult::Ok);
+
+    // Линия-луч вдоль X: a1=90, только X=4 (вторая координата свободна).
+    Element ray;
+    ray.kind = ElementKind::Line;
+    ray.line.a1 = given(90.0);
+    ray.x = given(4.0);
+    ASSERT_EQ(contour.append(ray), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+
+    EXPECT_EQ(contour.block(1).z.value, 2.0);  // ровно унаследованная Z
+    EXPECT_EQ(contour.block(1).x.value, 4.0);
+}

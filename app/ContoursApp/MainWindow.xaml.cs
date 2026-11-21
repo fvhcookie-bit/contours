@@ -85,6 +85,20 @@ public partial class MainWindow : Window
         TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "hline" => HLineZTextBox, "arc" => ArcZTextBox, _ => null };
         if (x != null && !TryCoordField(x, "X", baseX, hasBase, out block.X)) return false;
         if (z != null && !TryCoordField(z, "Z", baseZ, hasBase, out block.Z)) return false;
+
+        // Предложение владельца (D-029): свободная линия с одной координатой и
+        // без длины/углов — осевая линия: направление вдоль заданной координаты,
+        // неизменяемая координата остаётся Unset (как у Г/В инструментов).
+        if (tag == "line" && (block.X.State == 1) != (block.Z.State == 1) &&
+            block.Line.Length.State == 0 && block.Line.A1.State == 0 && block.Line.A2.State == 0)
+        {
+            bool alongX = block.X.State == 1;  // задан только X → движение вдоль X
+            block.Line.A1 = new CcField { Value = alongX ? 90 : 0, State = 1 };
+            if (alongX) block.Z = new CcField { State = (int)CcFieldState.Unset };
+            else block.X = new CcField { State = (int)CcFieldState.Unset };
+            return true;
+        }
+
         if (tag == "line") return TryField(LengthTextBox, "Длина", out block.Line.Length) && TryField(A1TextBox, "a1", out block.Line.A1) && TryField(A2TextBox, "a2", out block.Line.A2);
         if (tag == "hline" || tag == "vline") { TextBox length = tag == "hline" ? HLengthTextBox : VLengthTextBox; if (!TryField(length, "Длина", out block.Line.Length)) return false; block.Line.A1 = new CcField { Value = tag == "hline" ? 0 : 90, State = 1 }; if (tag == "hline") block.X = new CcField { State = (int)CcFieldState.Unset }; else block.Z = new CcField { State = (int)CcFieldState.Unset }; return true; }
         if (tag == "arc") { if (!TryField(RadiusTextBox, "Радиус", out block.Radius) || !TryField(ITextBox, "I", out block.Arc.I) || !TryField(KTextBox, "K", out block.Arc.K) || !TryField(B1TextBox, "b1", out block.Arc.B1) || !TryField(B2TextBox, "b2", out block.Arc.B2)) return false; block.Arc.Direction = DirectionComboBox.SelectedIndex; }
@@ -199,6 +213,10 @@ public partial class MainWindow : Window
 
     private void LoadBlockToInputs(CcBlock b)
     {
+        // Наблюдение владельца 11: в поля правки загружаются только явно
+        // заданные (Given) значения. Вычисленные (Computed) и незаданные
+        // (Unset) остаются пустыми — при сохранении решатель пересчитает их
+        // заново, и правка других полей (длины/углов) влияет на результат.
         string tag = "line";
         if (b.Kind == (int)CcKind.Point) tag = "point";
         else if (b.Kind == (int)CcKind.Arc) tag = "arc";
@@ -209,18 +227,18 @@ public partial class MainWindow : Window
         switch (tag)
         {
             case "point":
-                XTextBox.Text = FieldText(b.X); ZTextBox.Text = FieldText(b.Z); break;
+                XTextBox.Text = FieldTextGiven(b.X); ZTextBox.Text = FieldTextGiven(b.Z); break;
             case "line":
-                LineXTextBox.Text = FieldText(b.X); LineZTextBox.Text = FieldText(b.Z);
-                LengthTextBox.Text = FieldText(b.Line.Length); A1TextBox.Text = FieldText(b.Line.A1); A2TextBox.Text = FieldText(b.Line.A2); break;
+                LineXTextBox.Text = FieldTextGiven(b.X); LineZTextBox.Text = FieldTextGiven(b.Z);
+                LengthTextBox.Text = FieldTextGiven(b.Line.Length); A1TextBox.Text = FieldTextGiven(b.Line.A1); A2TextBox.Text = FieldTextGiven(b.Line.A2); break;
             case "hline":
-                HLineZTextBox.Text = FieldText(b.Z); HLengthTextBox.Text = FieldText(b.Line.Length); break;
+                HLineZTextBox.Text = FieldTextGiven(b.Z); HLengthTextBox.Text = FieldTextGiven(b.Line.Length); break;
             case "vline":
-                VLineXTextBox.Text = FieldText(b.X); VLengthTextBox.Text = FieldText(b.Line.Length); break;
+                VLineXTextBox.Text = FieldTextGiven(b.X); VLengthTextBox.Text = FieldTextGiven(b.Line.Length); break;
             case "arc":
-                ArcXTextBox.Text = FieldText(b.X); ArcZTextBox.Text = FieldText(b.Z);
-                RadiusTextBox.Text = FieldText(b.Radius); ITextBox.Text = FieldText(b.Arc.I); KTextBox.Text = FieldText(b.Arc.K);
-                B1TextBox.Text = FieldText(b.Arc.B1); B2TextBox.Text = FieldText(b.Arc.B2);
+                ArcXTextBox.Text = FieldTextGiven(b.X); ArcZTextBox.Text = FieldTextGiven(b.Z);
+                RadiusTextBox.Text = FieldTextGiven(b.Radius); ITextBox.Text = FieldTextGiven(b.Arc.I); KTextBox.Text = FieldTextGiven(b.Arc.K);
+                B1TextBox.Text = FieldTextGiven(b.Arc.B1); B2TextBox.Text = FieldTextGiven(b.Arc.B2);
                 DirectionComboBox.SelectedIndex = b.Arc.Direction; break;
         }
     }
@@ -232,6 +250,10 @@ public partial class MainWindow : Window
     }
 
     private static string FieldText(CcField f) => f.State == 0 ? string.Empty : f.Value.ToString("G", CultureInfo.InvariantCulture);
+
+    // Текст для поля правки: только явно заданное значение (Given);
+    // вычисленное или незаданное — пустая строка (пересчитается при сохранении).
+    private static string FieldTextGiven(CcField f) => f.State == 1 ? f.Value.ToString("G", CultureInfo.InvariantCulture) : string.Empty;
 
     private void RefreshLists() { BlocksList.Items.Clear(); for (int i = 0; i < contour.Size; i++) { CcBlock b = contour.Block(i); BlocksList.Items.Add(new { Number = i + 1, Kind = ((CcKind)b.Kind).ToString(), Status = StatusWord((CcStatus)contour.Status(i)), X = Format(b.X), Z = Format(b.Z) }); } List<string> lines = new(); for (int i = 0; i < contour.OutputCount; i++) lines.Add(contour.OutputLine(i)); OutputTextBox.Text = string.Join(Environment.NewLine, lines); }
 

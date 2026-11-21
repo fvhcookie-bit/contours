@@ -15,11 +15,11 @@ double toRadians(double degrees) {
 
 bool lineAngle(const Element &block, const LineContext &context, double &out) {
     if (block.line.a1.hasValue()) {
-        out = toRadians(block.line.a1.value);
+        out = snappedAngle(toRadians(block.line.a1.value));
         return true;
     }
     if (block.line.a2.hasValue()) {
-        out = context.previousAngle + toRadians(block.line.a2.value);
+        out = snappedAngle(context.previousAngle + toRadians(block.line.a2.value));
         return true;
     }
     return false;
@@ -36,8 +36,9 @@ bool contradictsEndpoint(const Element &block, const LineContext &context) {
     }
 
     if (block.x.hasValue() || block.z.hasValue()) {
-        const double dx = block.line.length.value * std::sin(angleRad);
-        const double dz = block.line.length.value * std::cos(angleRad);
+        const Point direction = directionOf(angleRad);
+        const double dx = block.line.length.value * direction.x;
+        const double dz = block.line.length.value * direction.z;
         const double endX = context.start.x + dx;
         const double endZ = context.start.z + dz;
         if (block.x.hasValue() && !nearlyEqual(endX, block.x.value)) {
@@ -85,8 +86,9 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
     if (hasLength && hasAngle) {
         double angleRad = 0.0;
         lineAngle(block, context, angleRad);
-        const double dx = block.line.length.value * std::sin(angleRad);
-        const double dz = block.line.length.value * std::cos(angleRad);
+        const Point direction = directionOf(angleRad);
+        const double dx = block.line.length.value * direction.x;
+        const double dz = block.line.length.value * direction.z;
         result.status = SolveStatus::Solved;
         result.end = Point{context.start.x + dx, context.start.z + dz};
         return result;
@@ -111,21 +113,29 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
             return result;
         }
 
+        // Осевые случаи (ratio = 0/±1) здесь особым образом не выделяются:
+        // Multiple честно показывает два зеркальных направления, выбор за
+        // пользователем (D-020). При is-in-осевом вводе UI сам подставляет
+        // направление (D-029), поэтому сюда осевые попадают редко.
         result.status = SolveStatus::Multiple;
         if (hasX) {
             const double angle1 = std::asin(ratio);
             const double angle2 = kPi - angle1;
+            const Point direction1 = directionOf(angle1);
+            const Point direction2 = directionOf(angle2);
             result.solutions.push_back(
-                Point{block.x.value, context.start.z + length * std::cos(angle1)});
+                Point{block.x.value, context.start.z + length * direction1.z});
             result.solutions.push_back(
-                Point{block.x.value, context.start.z + length * std::cos(angle2)});
+                Point{block.x.value, context.start.z + length * direction2.z});
         } else {
             const double angle1 = std::acos(ratio);
             const double angle2 = -angle1;
+            const Point direction1 = directionOf(angle1);
+            const Point direction2 = directionOf(angle2);
             result.solutions.push_back(
-                Point{context.start.x + length * std::sin(angle1), block.z.value});
+                Point{context.start.x + length * direction1.x, block.z.value});
             result.solutions.push_back(
-                Point{context.start.x + length * std::sin(angle2), block.z.value});
+                Point{context.start.x + length * direction2.x, block.z.value});
         }
         return result;
     }
@@ -134,28 +144,27 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
     if (hasAngle && (hasX != hasZ)) {
         double angleRad = 0.0;
         lineAngle(block, context, angleRad);
+        const Point direction = directionOf(angleRad);
         if (hasX) {
-            const double sine = std::sin(angleRad);
-            if (nearlyEqual(sine, 0.0)) {
+            if (nearlyEqual(direction.x, 0.0)) {
                 result.status = SolveStatus::Contradiction;
                 return result;
             }
             const double dx = block.x.value - context.start.x;
-            const double length = dx / sine;
+            const double length = dx / direction.x;
             result.status = SolveStatus::Solved;
-            result.end = Point{block.x.value, context.start.z + length * std::cos(angleRad)};
+            result.end = Point{block.x.value, context.start.z + length * direction.z};
             return result;
         }
 
-        const double cosine = std::cos(angleRad);
-        if (nearlyEqual(cosine, 0.0)) {
+        if (nearlyEqual(direction.z, 0.0)) {
             result.status = SolveStatus::Contradiction;
             return result;
         }
         const double dz = block.z.value - context.start.z;
-        const double length = dz / cosine;
+        const double length = dz / direction.z;
         result.status = SolveStatus::Solved;
-        result.end = Point{context.start.x + length * std::sin(angleRad), block.z.value};
+        result.end = Point{context.start.x + length * direction.x, block.z.value};
         return result;
     }
 
