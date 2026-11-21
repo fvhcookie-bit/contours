@@ -12,6 +12,22 @@ public partial class MainWindow : Window
     private int? editingIndex;   // номер блока в правке; null — обычное добавление
     private bool previewRunning; // защита от рекурсии: автозаполнение само вызывает TextChanged
 
+    // Все поля ввода по именам: Collapsed-панели не входят в визуальное дерево,
+    // поэтому обход FindVisualChildren их не видит — работаем через FindName.
+    private static readonly string[] InputBoxNames =
+    {
+        "XTextBox", "ZTextBox",
+        "LineXTextBox", "LineZTextBox", "LengthTextBox", "A1TextBox", "A2TextBox",
+        "HLineZTextBox", "HLengthTextBox",
+        "VLineXTextBox", "VLengthTextBox",
+        "ArcXTextBox", "ArcZTextBox", "RadiusTextBox", "ITextBox", "KTextBox", "B1TextBox", "B2TextBox",
+        "A1DTextBox", "A1MTextBox", "A1STextBox",
+        "A2DTextBox", "A2MTextBox", "A2STextBox",
+        "B1DTextBox", "B1MTextBox", "B1STextBox",
+        "B2DTextBox", "B2MTextBox", "B2STextBox",
+    };
+    private static readonly string[] AnglePrefixes = { "A1", "A2", "B1", "B2" };
+
     public MainWindow() {
         InitializeComponent(); contour = new SafeContour(); Closed += (_, _) => contour.Dispose();
         PreviewKeyDown += Window_PreviewKeyDown;  // клавиатурные ускорители (W4)
@@ -22,10 +38,9 @@ public partial class MainWindow : Window
     // Живой предпросмотр (D-029): пересчёт пустых полей при любом изменении ввода.
     private void HookPreviewSources()
     {
-        foreach (string name in new[] { "PointFields", "LineFreeFields", "LineHFields", "LineVFields", "ArcFields" })
-            if (FindName(name) is StackPanel panel)
-                foreach (var tb in FindVisualChildren<TextBox>(panel))
-                    tb.TextChanged += (_, _) => RefreshPreview();
+        foreach (string name in InputBoxNames)
+            if (FindName(name) is TextBox box)
+                box.TextChanged += (_, _) => RefreshPreview();
         DirectionComboBox.SelectionChanged += (_, _) => RefreshPreview();
     }
 
@@ -70,6 +85,148 @@ public partial class MainWindow : Window
         RefreshPreview();
     }
 
+    // --- Режим углов: десятичные градусы или градусы-минуты-секунды (D-030).
+
+    private void DmsMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (A1DecGroup == null || A1DmsGroup == null) return;
+        previewRunning = true;
+        try
+        {
+            bool dms = DmsModeCheckBox.IsChecked == true;
+            SetAngleGroupsVisibility(dms);
+            ResetAutoFields();
+            ConvertAngleInputs(dms);
+        }
+        finally { previewRunning = false; }
+        RefreshPreview();
+    }
+
+    private void SetAngleGroupsVisibility(bool dms)
+    {
+        foreach (string prefix in AnglePrefixes)
+        {
+            ((StackPanel)FindName(prefix + "DecGroup")).Visibility = dms ? Visibility.Collapsed : Visibility.Visible;
+            ((StackPanel)FindName(prefix + "DmsGroup")).Visibility = dms ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // Переносит введённые углы между форматами при переключении режима:
+    // десятичное поле ↔ три поля D/M/S. Серые (вычисленные) поля не переносятся —
+    // предпросмотр пересчитает их в новом формате.
+    private void ConvertAngleInputs(bool toDms)
+    {
+        foreach (string prefix in AnglePrefixes)
+        {
+            TextBox dec = (TextBox)FindName(prefix + "TextBox");
+            TextBox d = (TextBox)FindName(prefix + "DTextBox");
+            TextBox m = (TextBox)FindName(prefix + "MTextBox");
+            TextBox s = (TextBox)FindName(prefix + "STextBox");
+            if (dec.IsReadOnly || d.IsReadOnly) continue;
+            if (toDms)
+            {
+                if (!double.TryParse(dec.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value)) continue;
+                (double dd, int mm, double ss) = SplitDms(value);
+                d.Text = DmsDegreesText(dd);
+                m.Text = mm.ToString(CultureInfo.InvariantCulture);
+                s.Text = ss.ToString("0.####", CultureInfo.InvariantCulture);
+                dec.Clear();
+            }
+            else
+            {
+                if (!TryParseDms(d.Text, m.Text, s.Text, out double value)) continue;
+                dec.Text = value.ToString("G", CultureInfo.InvariantCulture);
+                d.Clear(); m.Clear(); s.Clear();
+            }
+        }
+    }
+
+    // Разбор трёх полей D/M/S: знак — в градусах; минуты и секунды 0…60.
+    private static bool TryParseDms(string dText, string mText, string sText, out double value)
+    {
+        value = 0;
+        if (dText.Length == 0 && mText.Length == 0 && sText.Length == 0) return false;
+        double d = 0, m = 0, s = 0;
+        if (dText.Length > 0 && !double.TryParse(dText, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return false;
+        if (mText.Length > 0 && (!double.TryParse(mText, NumberStyles.Float, CultureInfo.InvariantCulture, out m) || m < 0 || m >= 60)) return false;
+        if (sText.Length > 0 && (!double.TryParse(sText, NumberStyles.Float, CultureInfo.InvariantCulture, out s) || s < 0 || s >= 60)) return false;
+        value = Math.Sign(d) * (Math.Abs(d) + m / 60.0 + s / 3600.0);
+        return true;
+    }
+
+    private static (double Degrees, int Minutes, double Seconds) SplitDms(double value)
+    {
+        bool negative = value < 0;
+        double abs = Math.Abs(value);
+        double degrees = Math.Floor(abs);
+        double minutesTotal = (abs - degrees) * 60.0;
+        double minutes = Math.Floor(minutesTotal);
+        double seconds = Math.Round((minutesTotal - minutes) * 60.0, 4);
+        if (seconds >= 60.0) { seconds = 0; minutes++; }
+        if (minutes >= 60.0) { minutes -= 60.0; degrees++; }
+        return (negative ? -degrees : degrees, (int)minutes, seconds);
+    }
+
+    private static string DmsDegreesText(double degrees)
+    {
+        if (degrees == 0 && Math.Sign(degrees) < 0) return "-0";  // −0°30′: знак не теряется
+        return degrees.ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    private static bool IsEmpty(TextBox box) => string.IsNullOrWhiteSpace(box.Text);
+
+    // Углы полностью не введены (в активном формате).
+    private bool AngleInputEmpty(string prefix, bool dms)
+    {
+        if (!dms) return IsEmpty((TextBox)FindName(prefix + "TextBox"));
+        return IsEmpty((TextBox)FindName(prefix + "DTextBox"))
+            && IsEmpty((TextBox)FindName(prefix + "MTextBox"))
+            && IsEmpty((TextBox)FindName(prefix + "STextBox"));
+    }
+
+    // Читает угол в активном формате → десятичные градусы для ядра (D-030).
+    private bool TryAngleField(string prefix, bool silent, out CcField field)
+    {
+        field = new CcField();
+        bool dms = DmsModeCheckBox.IsChecked == true;
+        if (dms)
+        {
+            TextBox d = (TextBox)FindName(prefix + "DTextBox");
+            TextBox m = (TextBox)FindName(prefix + "MTextBox");
+            TextBox s = (TextBox)FindName(prefix + "STextBox");
+            if (d.IsReadOnly) return true;  // серое автозаполненное поле в блок не входит
+            if (AngleInputEmpty(prefix, dms: true)) return true;
+            if (!TryParseDms(d.Text.Trim(), m.Text.Trim(), s.Text.Trim(), out double value))
+            {
+                if (!silent) { ResultText.Text = $"Поле «{prefix}»: минуты и секунды — числа от 0 до 60; знак угла ставится в градусах."; d.Focus(); }
+                return false;
+            }
+            field = new CcField { Value = value, State = 1 };
+            return true;
+        }
+
+        TextBox dec = (TextBox)FindName(prefix + "TextBox");
+        return TryField(dec, prefix, silent, out field);
+    }
+
+    // Заполняет поля угла при правке блока (только Given-значения) в активном формате.
+    private void SetAngleInputs(string prefix, CcField f)
+    {
+        TextBox dec = (TextBox)FindName(prefix + "TextBox");
+        TextBox d = (TextBox)FindName(prefix + "DTextBox");
+        TextBox m = (TextBox)FindName(prefix + "MTextBox");
+        TextBox s = (TextBox)FindName(prefix + "STextBox");
+        if (f.State != 1) { dec.Clear(); d.Clear(); m.Clear(); s.Clear(); return; }
+        if (DmsModeCheckBox.IsChecked == true)
+        {
+            (double dd, int mm, double ss) = SplitDms(f.Value);
+            d.Text = DmsDegreesText(dd);
+            m.Text = mm.ToString(CultureInfo.InvariantCulture);
+            s.Text = ss.ToString("0.####", CultureInfo.InvariantCulture);
+        }
+        else dec.Text = FieldTextGiven(f);
+    }
+
     private void AddBlock_Click(object sender, RoutedEventArgs e)
     {
         if (editingIndex != null) { ApplyEdit(); return; }
@@ -103,6 +260,7 @@ public partial class MainWindow : Window
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return false;
         string tag = (string)item.Tag; block.Kind = tag == "point" ? 0 : tag == "arc" ? 2 : 1;
         bool hasBase = TryGetBase(out double baseX, out double baseZ);
+        bool dms = DmsModeCheckBox.IsChecked == true;
         TextBox? x = tag switch { "point" => XTextBox, "line" => LineXTextBox, "vline" => VLineXTextBox, "arc" => ArcXTextBox, _ => null };
         TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "hline" => HLineZTextBox, "arc" => ArcZTextBox, _ => null };
         if (x != null && !TryCoordField(x, "X", baseX, hasBase, silent, out block.X)) return false;
@@ -114,8 +272,8 @@ public partial class MainWindow : Window
         // пусты — вторая координата наследуется подстановкой из конца
         // предыдущего решённого блока (как в Г/В). Явный угол не задаётся:
         // получается отрезок до точки (X, Z) — точные координаты без тригонометрии.
-        if (tag == "line" && (xGiven != zGiven) && string.IsNullOrWhiteSpace(LengthTextBox.Text) &&
-            string.IsNullOrWhiteSpace(A1TextBox.Text) && string.IsNullOrWhiteSpace(A2TextBox.Text))
+        if (tag == "line" && (xGiven != zGiven) && IsEmpty(LengthTextBox) &&
+            AngleInputEmpty("A1", dms) && AngleInputEmpty("A2", dms))
         {
             if (hasBase)
             {
@@ -124,7 +282,7 @@ public partial class MainWindow : Window
             return true;
         }
 
-        if (tag == "line") return TryField(LengthTextBox, "Длина", silent, out block.Line.Length) && TryField(A1TextBox, "a1", silent, out block.Line.A1) && TryField(A2TextBox, "a2", silent, out block.Line.A2);
+        if (tag == "line") return TryField(LengthTextBox, "Длина", silent, out block.Line.Length) && TryAngleField("A1", silent, out block.Line.A1) && TryAngleField("A2", silent, out block.Line.A2);
         if (tag == "hline" || tag == "vline")
         {
             TextBox length = tag == "hline" ? HLengthTextBox : VLengthTextBox;
@@ -138,7 +296,12 @@ public partial class MainWindow : Window
             }
             return true;
         }
-        if (tag == "arc") { if (!TryField(RadiusTextBox, "Радиус", silent, out block.Radius) || !TryField(ITextBox, "I", silent, out block.Arc.I) || !TryField(KTextBox, "K", silent, out block.Arc.K) || !TryField(B1TextBox, "b1", silent, out block.Arc.B1) || !TryField(B2TextBox, "b2", silent, out block.Arc.B2)) return false; block.Arc.Direction = DirectionComboBox.SelectedIndex; }
+        if (tag == "arc")
+        {
+            if (!TryField(RadiusTextBox, "Радиус", silent, out block.Radius) || !TryField(ITextBox, "I", silent, out block.Arc.I) || !TryField(KTextBox, "K", silent, out block.Arc.K) ||
+                !TryAngleField("B1", silent, out block.Arc.B1) || !TryAngleField("B2", silent, out block.Arc.B2)) return false;
+            block.Arc.Direction = DirectionComboBox.SelectedIndex;
+        }
         return true;
     }
 
@@ -230,12 +393,12 @@ public partial class MainWindow : Window
 
     private void ResetAutoFields()
     {
-        foreach (var tb in InputBoxesAll())
+        foreach (string name in InputBoxNames)
         {
-            if (!tb.IsReadOnly) continue;
-            tb.IsReadOnly = false;
-            tb.ClearValue(TextBox.BackgroundProperty);
-            tb.Clear();
+            if (FindName(name) is not TextBox box || !box.IsReadOnly) continue;
+            box.IsReadOnly = false;
+            box.ClearValue(TextBox.BackgroundProperty);
+            box.Clear();
         }
     }
 
@@ -246,43 +409,65 @@ public partial class MainWindow : Window
         box.Background = System.Windows.Media.Brushes.Gainsboro;
     }
 
-    private System.Collections.Generic.List<TextBox> InputBoxesAll()
-    {
-        var boxes = new System.Collections.Generic.List<TextBox>();
-        foreach (string name in new[] { "PointFields", "LineFreeFields", "LineHFields", "LineVFields", "ArcFields" })
-            if (FindName(name) is StackPanel panel)
-                boxes.AddRange(FindVisualChildren<TextBox>(panel));
-        return boxes;
-    }
-
     private bool PanelHasInput()
     {
-        foreach (var tb in InputBoxesAll())
-            if (!tb.IsReadOnly && !string.IsNullOrWhiteSpace(tb.Text)) return true;
+        foreach (string name in InputBoxNames)
+        {
+            if (FindName(name) is not TextBox box) continue;
+            if (box.Visibility == Visibility.Visible && !box.IsReadOnly && !IsEmpty(box)) return true;
+        }
         return false;
     }
 
-    // Заполняет пустые доступные поля решёнными значениями черновика: поля со
-    // State != 0 (подставленные UI и вычисленные ядром) при пустом поле ввода.
+    // Заполняет пустые доступные поля решёнными значениями черновика.
     private void FillComputedFields(CcBlock b)
     {
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return;
         string tag = (string)item.Tag;
         foreach (var (box, field) in FieldBoxes(tag, b))
-            if (!box.IsReadOnly && string.IsNullOrWhiteSpace(box.Text) && field.State != 0)
-                MarkComputed(box, FieldText(field));
+        {
+            if (box.IsReadOnly || !IsEmpty(box) || field.State == 0) continue;
+            string? text = AutoTextFor(box, field);
+            if (text != null) MarkComputed(box, text);
+        }
+    }
+
+    // Текст для серого поля: десятичное значение или часть DMS (D-030).
+    private string? AutoTextFor(TextBox box, CcField field)
+    {
+        if (DmsModeCheckBox.IsChecked == true)
+            foreach (string prefix in AnglePrefixes)
+            {
+                if (!box.Name.StartsWith(prefix, StringComparison.Ordinal) || box.Name == prefix + "TextBox") continue;
+                (double dd, int mm, double ss) = SplitDms(field.Value);
+                if (box.Name == prefix + "DTextBox") return DmsDegreesText(dd);
+                if (box.Name == prefix + "MTextBox") return mm.ToString(CultureInfo.InvariantCulture);
+                if (box.Name == prefix + "STextBox") return ss.ToString("0.####", CultureInfo.InvariantCulture);
+            }
+        return FieldText(field);
     }
 
     private System.Collections.Generic.List<(TextBox Box, CcField Field)> FieldBoxes(string tag, CcBlock b)
     {
         var pairs = new System.Collections.Generic.List<(TextBox, CcField)>();
+        bool dms = DmsModeCheckBox.IsChecked == true;
         switch (tag)
         {
             case "point":
                 pairs.Add((XTextBox, b.X)); pairs.Add((ZTextBox, b.Z)); break;
             case "line":
                 pairs.Add((LineXTextBox, b.X)); pairs.Add((LineZTextBox, b.Z));
-                pairs.Add((LengthTextBox, b.Line.Length)); pairs.Add((A1TextBox, b.Line.A1)); pairs.Add((A2TextBox, b.Line.A2)); break;
+                pairs.Add((LengthTextBox, b.Line.Length));
+                if (dms)
+                {
+                    pairs.Add(((TextBox)FindName("A1DTextBox"), b.Line.A1)); pairs.Add(((TextBox)FindName("A1MTextBox"), b.Line.A1)); pairs.Add(((TextBox)FindName("A1STextBox"), b.Line.A1));
+                    pairs.Add(((TextBox)FindName("A2DTextBox"), b.Line.A2)); pairs.Add(((TextBox)FindName("A2MTextBox"), b.Line.A2)); pairs.Add(((TextBox)FindName("A2STextBox"), b.Line.A2));
+                }
+                else
+                {
+                    pairs.Add((A1TextBox, b.Line.A1)); pairs.Add((A2TextBox, b.Line.A2));
+                }
+                break;
             case "hline":
                 pairs.Add((HLineZTextBox, b.Z)); pairs.Add((HLengthTextBox, b.Line.Length)); break;
             case "vline":
@@ -290,7 +475,16 @@ public partial class MainWindow : Window
             case "arc":
                 pairs.Add((ArcXTextBox, b.X)); pairs.Add((ArcZTextBox, b.Z));
                 pairs.Add((RadiusTextBox, b.Radius)); pairs.Add((ITextBox, b.Arc.I)); pairs.Add((KTextBox, b.Arc.K));
-                pairs.Add((B1TextBox, b.Arc.B1)); pairs.Add((B2TextBox, b.Arc.B2)); break;
+                if (dms)
+                {
+                    pairs.Add(((TextBox)FindName("B1DTextBox"), b.Arc.B1)); pairs.Add(((TextBox)FindName("B1MTextBox"), b.Arc.B1)); pairs.Add(((TextBox)FindName("B1STextBox"), b.Arc.B1));
+                    pairs.Add(((TextBox)FindName("B2DTextBox"), b.Arc.B2)); pairs.Add(((TextBox)FindName("B2MTextBox"), b.Arc.B2)); pairs.Add(((TextBox)FindName("B2STextBox"), b.Arc.B2));
+                }
+                else
+                {
+                    pairs.Add((B1TextBox, b.Arc.B1)); pairs.Add((B2TextBox, b.Arc.B2));
+                }
+                break;
         }
         return pairs;
     }
@@ -387,7 +581,8 @@ public partial class MainWindow : Window
                     XTextBox.Text = FieldTextGiven(b.X); ZTextBox.Text = FieldTextGiven(b.Z); break;
                 case "line":
                     LineXTextBox.Text = FieldTextGiven(b.X); LineZTextBox.Text = FieldTextGiven(b.Z);
-                    LengthTextBox.Text = FieldTextGiven(b.Line.Length); A1TextBox.Text = FieldTextGiven(b.Line.A1); A2TextBox.Text = FieldTextGiven(b.Line.A2); break;
+                    LengthTextBox.Text = FieldTextGiven(b.Line.Length);
+                    SetAngleInputs("A1", b.Line.A1); SetAngleInputs("A2", b.Line.A2); break;
                 case "hline":
                     HLineZTextBox.Text = FieldTextGiven(b.Z); HLengthTextBox.Text = FieldTextGiven(b.Line.Length); break;
                 case "vline":
@@ -395,7 +590,7 @@ public partial class MainWindow : Window
                 case "arc":
                     ArcXTextBox.Text = FieldTextGiven(b.X); ArcZTextBox.Text = FieldTextGiven(b.Z);
                     RadiusTextBox.Text = FieldTextGiven(b.Radius); ITextBox.Text = FieldTextGiven(b.Arc.I); KTextBox.Text = FieldTextGiven(b.Arc.K);
-                    B1TextBox.Text = FieldTextGiven(b.Arc.B1); B2TextBox.Text = FieldTextGiven(b.Arc.B2);
+                    SetAngleInputs("B1", b.Arc.B1); SetAngleInputs("B2", b.Arc.B2);
                     DirectionComboBox.SelectedIndex = b.Arc.Direction; break;
             }
         }
@@ -424,27 +619,18 @@ public partial class MainWindow : Window
         FocusFirstField();
     }
 
-    private static System.Collections.Generic.IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject {
-        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++) {
-            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
-            if (child is T typed) yield return typed;
-            foreach (var sub in FindVisualChildren<T>(child)) yield return sub;
-        }
-    }
-
     private void ClearInputFields()
     {
         previewRunning = true;
         try
         {
-            foreach (string name in new[] { "PointFields", "LineFreeFields", "LineHFields", "LineVFields", "ArcFields" })
-                if (FindName(name) is StackPanel panel)
-                    foreach (var tb in FindVisualChildren<TextBox>(panel))
-                    {
-                        tb.IsReadOnly = false;
-                        tb.ClearValue(TextBox.BackgroundProperty);
-                        tb.Clear();
-                    }
+            foreach (string name in InputBoxNames)
+                if (FindName(name) is TextBox box)
+                {
+                    box.IsReadOnly = false;
+                    box.ClearValue(TextBox.BackgroundProperty);
+                    box.Clear();
+                }
         }
         finally { previewRunning = false; }
         RefreshPreview();
