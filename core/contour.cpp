@@ -208,7 +208,7 @@ AnchorPin anchorPinOf(const Element &block, double previousAngle) {
             // Пин-поверхность: направление вдоль оси, координата перпендикулярна
             // ему. Движение вдоль X (|sin| велик): заданный X — вдоль движения,
             // не ограничение; заданный Z — перпендикулярная поверхность z=const.
-            const double alongX = std::abs(std::sin(angle)) > 0.5;
+            const bool alongX = std::abs(std::sin(angle)) > 0.5;
             if ((alongX && hasX) || (!alongX && hasZ)) {
                 return pin;  // координата вдоль направления — не ограничение
             }
@@ -357,8 +357,8 @@ AppendResult Contour::append(const Element &block) {
         // жёсткие блоки (сдвиг прямой на −L·d). Свободный блок ровно один —
         // его луч и ограничение встречаются в точке соединения.
         Point pinOrigin = pin.origin;
-        double pinAngle = pin.angle;
-        bool pinIsPoint = pin.kind == AnchorPin::Kind::Point;
+        const double pinAngle = pin.angle;
+        const bool pinIsPoint = pin.kind == AnchorPin::Kind::Point;
         for (std::size_t k = tail.size(); k-- > 1;) {
             const TailItem &item = tail.at(k);
             if (item.role != TailRole::Rigid) {
