@@ -9,7 +9,7 @@ public enum CcFieldState { Unset = 0, Given = 1, Computed = 2 }
 public enum CcKind { Point = 0, Line = 1, Arc = 2 }
 public enum CcDirection { CounterClockwise = 0, Clockwise = 1 }
 public enum CcStatus { Solved = 0, Multiple = 1, Underdetermined = 2, Contradiction = 3 }
-public enum CcAppendResult { Ok = 0, Empty = 1, Ambiguous = 2, UnresolvedPrevious = 3, Contradiction = 4 }
+public enum CcAppendResult { Ok = 0, Empty = 1, Ambiguous = 2, UnresolvedPrevious = 3, Contradiction = 4, TailUnresolved = 5 }
 
 [StructLayout(LayoutKind.Sequential)]
 public struct CcField

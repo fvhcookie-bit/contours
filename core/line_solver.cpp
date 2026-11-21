@@ -136,8 +136,13 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
         lineAngle(block, context, angleRad);
         if (hasX) {
             const double sine = std::sin(angleRad);
+            // Угол вдоль Z + заданный X: координата либо избыточна (линия
+            // вдоль Z не меняет X — «мало данных», D-031 якорь-поверхность),
+            // либо противоречива (X не совпадает с началом).
             if (nearlyEqual(sine, 0.0)) {
-                result.status = SolveStatus::Contradiction;
+                result.status = nearlyEqual(context.start.x, block.x.value)
+                                    ? SolveStatus::Underdetermined
+                                    : SolveStatus::Contradiction;
                 return result;
             }
             const double dx = block.x.value - context.start.x;
@@ -148,8 +153,11 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
         }
 
         const double cosine = std::cos(angleRad);
+        // Угол вдоль X + заданный Z: аналогично (D-031).
         if (nearlyEqual(cosine, 0.0)) {
-            result.status = SolveStatus::Contradiction;
+            result.status = nearlyEqual(context.start.z, block.z.value)
+                                ? SolveStatus::Underdetermined
+                                : SolveStatus::Contradiction;
             return result;
         }
         const double dz = block.z.value - context.start.z;

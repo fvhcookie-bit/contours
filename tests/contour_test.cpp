@@ -190,9 +190,18 @@ TEST(Contour, ParallelRaysUnresolved) {
     Element ray2;
     ray2.kind = ElementKind::Line;
     ray2.line.a1 = given(0.0);
-    EXPECT_EQ(contour.append(ray2), AppendResult::UnresolvedPrevious);
-    EXPECT_EQ(contour.size(), 2u);
+    // D-031: второй «только направление» ложится в хвост (несколько
+    // недоопределённых подряд разрешены стойкой); отклоняется якорь.
+    ASSERT_EQ(contour.append(ray2), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(180.0);
+    anchor.x = given(10.0);
+    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 3u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 }
 
 TEST(Contour, PreviousAngleFromArc) {
@@ -375,6 +384,151 @@ TEST(Contour, Example7BothDirectionsZ) {
     EXPECT_NEAR(contour.startOf(1).z, 0.0, 0.001);
     EXPECT_NEAR(contour.startOf(2).z, 10.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -5.0, 0.001);
+}
+
+TEST(Contour, CascadeChamferScenario) {
+    // Сценарий владельца (D-031): переход с торца на диаметр через фаску,
+    // не считая вручную начало фаски на торце и её приход по Z.
+    // Точка на торце (0,0) → подход по торцу (только a1=90, «мало данных»)
+    // → фаска a2=45 (поворот от подхода) + длина 2 → выход на диаметр:
+    // a1=180 (вдоль X) + X=50 (пин-поверхность).
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element approach;
+    approach.kind = ElementKind::Line;
+    approach.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(approach), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.line.a2 = given(45.0);  // поворот от подхода на 45°
+    chamfer.line.length = given(2.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+
+    Element toDiameter;
+    toDiameter.kind = ElementKind::Line;
+    toDiameter.line.a1 = given(180.0);  // вдоль X (в −X: от торца к диаметру)
+    toDiameter.x = given(50.0);         // пин-поверхность x = 50
+    EXPECT_EQ(contour.append(toDiameter), AppendResult::Ok);
+
+    // Хвост закрыт: подход решён — конец x = 50 − 2·cos45° ≈ 48.5858, z = 0.
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 50.0 - 2.0 * 0.7071067811865476, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, 0.0, 0.001);
+    // Фаска пришла на диаметр: x = 50, z = −2·sin45° ≈ −1.4142.
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).x.value, 50.0, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -2.0 * 0.7071067811865476, 0.001);
+    // Длина подхода записана как Computed.
+    EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
+    // Якорь: линия вдоль X на поверхности x=50 от x=50 — «мало данных»
+    // (координата избыточна), ждёт длины/конца.
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
+    // Конец фаски — начало якоря (непрерывность, D-005).
+    EXPECT_NEAR(contour.startOf(3).x, 50.0, 0.001);
+    EXPECT_NEAR(contour.startOf(3).z, -2.0 * 0.7071067811865476, 0.001);
+}
+
+TEST(Contour, CascadeRigidChainTwoFreeRejected) {
+    // Два свободных блока в хвосте — закрыть нельзя: TailUnresolved.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element free1;
+    free1.kind = ElementKind::Line;
+    free1.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(free1), AppendResult::Ok);
+
+    Element free2;
+    free2.kind = ElementKind::Line;
+    free2.line.a2 = given(30.0);
+    ASSERT_EQ(contour.append(free2), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(180.0);
+    anchor.x = given(40.0);
+    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
+    // Якорь не добавлен, хвост не тронут.
+    EXPECT_EQ(contour.size(), 3u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, CascadeFreeRigidClosedByPin) {
+    // Хвост «свободный + жёсткий» закрывается пином-поверхностью:
+    // свободный луч a1=90 (вдоль X из (0,0)); жёсткий поворот a2=90
+    // (итого 180 — вдоль −Z) длиной 3; якорь a1=0 (вдоль Z) + X=40 —
+    // поверхность x=40 (прямая вдоль Z). Пин сдвигается жёстким блоком
+    // на −3·d(180°) = (0,+3) — x не меняется. Пересечение луча Z=0 вдоль X
+    // с прямой x=40: точка (40, 0). Конец жёсткого: (40, −3). Якорь оттуда:
+    // вдоль Z, координата X избыточна (совпадает) → «мало данных».
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element free1;
+    free1.kind = ElementKind::Line;
+    free1.line.a1 = given(90.0);  // вдоль X, «мало данных»
+    ASSERT_EQ(contour.append(free1), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);  // 90 + 90 = 180: вдоль −Z
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);  // вдоль Z
+    anchor.x = given(40.0);       // поверхность x = 40
+    EXPECT_EQ(contour.append(anchor), AppendResult::Ok);
+    EXPECT_EQ(contour.size(), 4u);
+
+    // Хвост закрыт: свободный до (40, 0), жёсткий пришёл в (40, −3).
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).line.length.value, 40.0, 0.001);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).x.value, 40.0, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -3.0, 0.001);
+    // Якорь: вдоль Z на поверхности x=40 — координата избыточна → «мало данных».
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
+    // Непрерывность: конец жёсткого — начало якоря.
+    EXPECT_NEAR(contour.startOf(3).x, 40.0, 0.001);
+    EXPECT_NEAR(contour.startOf(3).z, -3.0, 0.001);
+}
+
+TEST(Contour, CascadeNonAnchorUnresolved) {
+    // «Координата вдоль направления» (a1=0 + заданный Z) — не ограничение,
+    // якоря нет: хвост не закрывается — TailUnresolved, хвост не тронут.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element free1;
+    free1.kind = ElementKind::Line;
+    free1.line.a1 = given(90.0);  // луч вдоль X по z=0
+    ASSERT_EQ(contour.append(free1), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);  // вдоль −Z
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);
+    anchor.z = given(-10.0);  // координата вдоль направления — не ограничение
+    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 3u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 }
 
 TEST(Contour, NegativeXAllowed) {
