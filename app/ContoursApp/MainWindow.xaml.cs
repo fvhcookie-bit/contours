@@ -71,13 +71,22 @@ public partial class MainWindow : Window
 
     // Клавиатурные ускорители (кнопки сохранены): Enter — добавить блок или
     // сохранить правку (вкладка «Построение»); Ctrl+1..4 — тип блока;
-    // Ctrl+N — новый контур; Esc — отмена правки.
+    // Ctrl+D — режим углов; Ctrl+R — направление дуги; Ctrl+N — новый контур;
+    // Esc — отмена правки.
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && BuildTab.IsSelected) { e.Handled = true; AddBlock_Click(sender, e); return; }
         if (e.Key == Key.Escape && editingIndex != null) { e.Handled = true; CancelEdit(); return; }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D && BuildTab.IsSelected)
         { e.Handled = true; DmsModeCheckBox.IsChecked = !DmsMode; return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.R && BuildTab.IsSelected)
+        {
+            e.Handled = true;
+            // Направление дуги важно только на дуге — на прочих типах Ctrl+R безвреден.
+            if (ArcFields.Visibility == Visibility.Visible)
+                DirectionComboBox.SelectedIndex = DirectionComboBox.SelectedIndex == 0 ? 1 : 0;
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.N) { e.Handled = true; Clear_Click(sender, e); return; }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key >= Key.D1 && e.Key <= Key.D4) {
             int index = e.Key - Key.D1;
