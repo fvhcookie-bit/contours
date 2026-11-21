@@ -92,3 +92,46 @@ TEST(Line, BothA1AndA2IsContradiction) {
     const auto result = solveLine(block, startAt(0.0, 0.0));
     EXPECT_EQ(result.status, SolveStatus::Contradiction);
 }
+
+// --- Тестовая сетка по аудиту 2026-11-22 (шаг 1 плана фиксов). ---
+
+TEST(Line, DISABLED_NegativeLengthWithAngleIsContradiction) {
+    // Аудит 2026-11-22, S11 (Н5): длина + угол с L=−10 — сейчас направление
+    // молча разворачивается (Solved, конец (0,−10)); должно быть
+    // Contradiction (длина ≤ 0 — недопустимый ввод, как в ветке «одна
+    // координата + длина» и в tailItemOf каскада). Включается в шаге 3
+    // плана фиксов (исправление Н5).
+    Element block;
+    block.kind = ElementKind::Line;
+    block.line.length = given(-10.0);
+    block.line.a1 = given(0.0);
+
+    const auto result = solveLine(block, startAt(0.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Contradiction);
+}
+
+TEST(Line, AxisAngleWithForeignXIsContradiction) {
+    // Аудит 2026-11-22, S12 (Н3): a1=0 (вдоль Z) + заданный X=5 при
+    // start.x=0 — координата не совпадает с началом → противоречие
+    // (D-031: якорь-поверхность «угол вдоль оси + перпендикулярная
+    // координата»).
+    Element block;
+    block.kind = ElementKind::Line;
+    block.line.a1 = given(0.0);
+    block.x = given(5.0);
+
+    const auto result = solveLine(block, startAt(0.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Contradiction);
+}
+
+TEST(Line, AxisAngleWithMatchingXUnderdetermined) {
+    // Аудит 2026-11-22, S13 (Н3): a1=0 + X=0 (совпадает с началом) —
+    // координата избыточна (линия вдоль Z не меняет X) → «мало данных».
+    Element block;
+    block.kind = ElementKind::Line;
+    block.line.a1 = given(0.0);
+    block.x = given(0.0);
+
+    const auto result = solveLine(block, startAt(0.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Underdetermined);
+}

@@ -546,3 +546,391 @@ TEST(Contour, NegativeXAllowed) {
     EXPECT_NEAR(contour.block(1).z.value, 10.0, 0.001);
     EXPECT_NEAR(contour.startOf(1).x, -20.0, 0.001);
 }
+
+// --- Тестовая сетка по аудиту 2026-11-22 (шаг 1 плана фиксов). ---
+// Сценарии S2–S15 из раздела 8 аудита переведены в тесты один в один.
+// DISABLED_-тесты фиксируют желаемое по D-031 поведение, которого ещё нет
+// (дефекты З1/З2/Н5 аудита): GoogleTest их не запускает, но они видны в
+// коде; включаются в шаге 3 плана фиксов. Обычные тесты фиксируют текущее
+// корректное поведение, включая известные дефекты З1/Н6 — с пометкой, какое
+// именно ожидание заменит шаг 3.
+
+TEST(Contour, DISABLED_TailWithUnderdeterminedArcRejectsAnchor) {
+    // Аудит 2026-11-22, S2 (З1): хвост [недоопределённая дуга (центр (0,10),
+    // R=10), линия a1=45] неструктурный — дуга не участник хвоста (D-031),
+    // поэтому якорь обязан отклоняться с TailUnresolved, состояние контура
+    // не меняется. Сейчас линия-«хвост» получает старт-заглушку (0,0), и
+    // резервный «шаг 2» может пометить её «решённой» от фальшивой точки —
+    // разрыв цепочки (D-005) при возврате Ok. Включается в шаге 3 плана.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.arc.i = given(0.0);
+    arc.arc.k = given(10.0);
+    arc.radius = given(10.0);
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element tailLine;
+    tailLine.kind = ElementKind::Line;
+    tailLine.line.a1 = given(45.0);
+    ASSERT_EQ(contour.append(tailLine), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);
+    anchor.x = given(20.0);
+    anchor.z = given(5.0);
+    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 3u);
+    // Дуга не стала «решённой», хвост не тронут.
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, DISABLED_TailWithMultipleArcRejectsAnchor) {
+    // Аудит 2026-11-22, S3 (З1): хвост [дуга со статусом Multiple (пример 3
+    // examples.md: конец (20,0), R=15 — два центра), линия a1=45]
+    // неструктурный — якорь отклоняется с TailUnresolved, статус дуги
+    // не меняется. Сейчас — та же порча от старт-заглушки (0,0), что и в S2.
+    // Включается в шаге 3 плана фиксов.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.x = given(20.0);
+    arc.z = given(0.0);
+    arc.radius = given(15.0);
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+
+    Element tailLine;
+    tailLine.kind = ElementKind::Line;
+    tailLine.line.a1 = given(45.0);
+    ASSERT_EQ(contour.append(tailLine), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);
+    anchor.x = given(20.0);
+    anchor.z = given(5.0);
+    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 3u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, DISABLED_NegativeLengthRigidRejected) {
+    // Аудит 2026-11-22, S4 (З1 + Н5): «жёсткая» линия a2=45 с длиной −2 не
+    // может быть участником хвоста (tailItemOf: длина ≤ 0 — не хвост) и
+    // должна отклоняться как противоречивый ввод. Сейчас она молча
+    // принимается в хвост (Ok), а Given-длина −2 затем игнорируется.
+    // Включается в шаге 3 плана фиксов (исправление Н5).
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(45.0);
+    rigid.line.length = given(-2.0);
+    EXPECT_EQ(contour.append(rigid), AppendResult::Contradiction);
+    EXPECT_EQ(contour.size(), 2u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, ChamferTailContinuationStubStart) {
+    // Аудит 2026-11-22, S14 (З1): продолжение сценария фаски
+    // (CascadeChamferScenario). После якоря-«мало данных» следующий блок
+    // «только a1=90» сейчас принимается в хвост со стартом-заглушкой (0,0),
+    // а повторный якорь отклоняется. З1: старт-заглушка (0,0) — дефект,
+    // фикс в шаге 3 заменит это ожидание.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element approach;
+    approach.kind = ElementKind::Line;
+    approach.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(approach), AppendResult::Ok);
+
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.line.a2 = given(45.0);
+    chamfer.line.length = given(2.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+
+    Element toDiameter;
+    toDiameter.kind = ElementKind::Line;
+    toDiameter.line.a1 = given(180.0);
+    toDiameter.x = given(50.0);
+    ASSERT_EQ(contour.append(toDiameter), AppendResult::Ok);
+    ASSERT_EQ(contour.size(), 4u);
+
+    // Блок «только a1=90» после якоря-«мало данных» попадает в хвост.
+    Element continuation;
+    continuation.kind = ElementKind::Line;
+    continuation.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(continuation), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(4), SolveStatus::Underdetermined);
+
+    // Повторный якорь того же вида не закрывает хвост — отклоняется.
+    Element anchorAgain;
+    anchorAgain.kind = ElementKind::Line;
+    anchorAgain.line.a1 = given(180.0);
+    anchorAgain.x = given(50.0);
+    EXPECT_EQ(contour.append(anchorAgain), AppendResult::UnresolvedPrevious);
+    EXPECT_EQ(contour.size(), 5u);
+    EXPECT_EQ(contour.statusOf(4), SolveStatus::Underdetermined);
+    // З1 (дефект): старт-заглушка (0,0) блока №4 видна через startOf;
+    // после фикса в шаге 3 заменить ожидание на конец якоря (50, −1.4142).
+    EXPECT_NEAR(contour.startOf(4).x, 0.0, 0.001);
+    EXPECT_NEAR(contour.startOf(4).z, 0.0, 0.001);
+}
+
+TEST(Contour, DISABLED_ExplicitEndAnchorClosesTailByReverseRay) {
+    // Аудит 2026-11-22, S5 (З2): якорь «явный конец + направление» должен
+    // закрывать хвост обратным лучом (D-031a): свободный до (50,0), жёсткий
+    // до (50,−3), якорь (50,−3)→(50,−1) длиной 2. Сейчас якорь трактуется
+    // как ограничение-точка (конец (50,−1) не на луче свободного блока) и
+    // цепочка отвергается с UnresolvedPrevious. Включается в шаге 3 плана.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);  // вдоль X, «мало данных»
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);  // 90 + 90 = 180: вдоль −Z
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);
+    anchor.x = given(50.0);
+    anchor.z = given(-1.0);
+    EXPECT_EQ(contour.append(anchor), AppendResult::Ok);
+    EXPECT_EQ(contour.size(), 4u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).x.value, 50.0, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -3.0, 0.001);
+    // Якорь стартует в соединении (конце жёсткого блока) и имеет длину 2.
+    EXPECT_NEAR(contour.startOf(3).x, 50.0, 0.001);
+    EXPECT_NEAR(contour.startOf(3).z, -3.0, 0.001);
+    EXPECT_NEAR(contour.block(3).line.length.value, 2.0, 0.001);
+    EXPECT_EQ(contour.block(3).line.length.state, FieldState::Computed);
+}
+
+TEST(Contour, DISABLED_DegenerateExplicitEndAnchorZeroLength) {
+    // Аудит 2026-11-22, S6 (З2): конец якоря ровно в (50,−3) — соединение
+    // совпадает с концом якоря, якорь вырожденный нулевой длины. Ожидание
+    // после фикса — Ok с нулевой длиной. Вопрос владельцу: желателен ли
+    // вырожденный якорь или нужен отказ? Включается в шаге 3 плана.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);
+    anchor.x = given(50.0);
+    anchor.z = given(-3.0);
+    EXPECT_EQ(contour.append(anchor), AppendResult::Ok);
+    EXPECT_EQ(contour.size(), 4u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).z.value, -3.0, 0.001);
+    // Старт якоря совпадает с его концом — длина 0 (граничный случай).
+    EXPECT_NEAR(contour.startOf(3).x, 50.0, 0.001);
+    EXPECT_NEAR(contour.startOf(3).z, -3.0, 0.001);
+    EXPECT_NEAR(contour.block(3).x.value, 50.0, 0.001);
+    EXPECT_NEAR(contour.block(3).z.value, -3.0, 0.001);
+}
+
+TEST(Contour, DISABLED_PointBlockClosesTail) {
+    // Аудит 2026-11-22, S7 (З2): точка-блок (50,−3) — якорь-ограничение-точка
+    // по D-031: хвост закрывается точкой, статусы → «решён», точка стартует
+    // в соединении (50,−3). Сейчас точка вообще не закрывает хвост
+    // (TailUnresolved). Включается в шаге 3 плана фиксов.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    EXPECT_EQ(contour.append(point(50.0, -3.0)), AppendResult::Ok);
+    EXPECT_EQ(contour.size(), 4u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Solved);
+    EXPECT_NEAR(contour.startOf(3).x, 50.0, 0.001);
+    EXPECT_NEAR(contour.startOf(3).z, -3.0, 0.001);
+    EXPECT_NEAR(contour.block(3).x.value, 50.0, 0.001);
+    EXPECT_NEAR(contour.block(3).z.value, -3.0, 0.001);
+}
+
+TEST(Contour, ArcAnchorNotSupportedInCascade) {
+    // Аудит 2026-11-22, S8 (Н2): дуга-якорь (центр I=10, K=−5, R=10) в каскаде
+    // не поддержана — «позже» (D-031 «Границы первой реализации»,
+    // core/contour.cpp anchorPinOf обрабатывает только линии) →
+    // TailUnresolved, якорь не добавляется, хвост не тронут.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element arcAnchor;
+    arcAnchor.kind = ElementKind::Arc;
+    arcAnchor.arc.i = given(10.0);
+    arcAnchor.arc.k = given(-5.0);
+    arcAnchor.radius = given(10.0);
+    EXPECT_EQ(contour.append(arcAnchor), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 3u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, ParallelPinToFreeRayUnresolved) {
+    // Аудит 2026-11-22, Н4: пин параллелен лучу свободного блока — решения
+    // нет. Хвост [свободная a1=90, жёсткая a2=90 L=3]; якорь a1=90 (вдоль X)
+    // + Z=−5: пин-поверхность z=−5 сдвигается жёстким блоком (вдоль −Z:
+    // −3·cos180° = +3) в z=−2 и параллелен лучу свободного блока (z=0) →
+    // det≈0 → UnresolvedPrevious, якорь не добавляется, хвост не тронут
+    // (D-031, отказы).
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);  // луч вдоль +X по z=0
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);  // вдоль −Z
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(90.0);
+    anchor.z = given(-5.0);  // перпендикулярная поверхность z = −5
+    EXPECT_EQ(contour.append(anchor), AppendResult::UnresolvedPrevious);
+    EXPECT_EQ(contour.size(), 3u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, PinIntersectionBehindRayUnresolved) {
+    // Аудит 2026-11-22, Н4: пересечение позади луча свободного блока. Хвост
+    // [свободная a1=90 (луч вдоль +X по z=0), жёсткая a2=90 L=2 (вдоль −Z)];
+    // якорь a1=0 (вдоль Z) + X=−5: пин x=−5 (жёсткий вдоль Z не меняет x) →
+    // пересечение с лучом в s=−5 < 0 → UnresolvedPrevious, хвост не тронут.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);  // луч вдоль +X по z=0
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);  // вдоль −Z, x не меняет
+    rigid.line.length = given(2.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);
+    anchor.x = given(-5.0);  // поверхность x = −5 — позади начала луча
+    EXPECT_EQ(contour.append(anchor), AppendResult::UnresolvedPrevious);
+    EXPECT_EQ(contour.size(), 3u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, AnchorContradictionAfterTailRecalc) {
+    // Аудит 2026-11-22, S15 (Н6): якорь (a1=0, X=50, Z=−3, длина 10)
+    // противоречив — конец по длине (50,7) не совпадает с заданным (50,−3) →
+    // Contradiction, якорь не добавлен. Н6 (дефект): статусы блоков хвоста
+    // сменились с «мало данных» на «решён» вопреки отказу (контракт
+    // «отказ = ничего не изменилось» нарушен); после фикса в шаге 3
+    // заменить ожидания Solved на Underdetermined.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element freeLine;
+    freeLine.kind = ElementKind::Line;
+    freeLine.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(freeLine), AppendResult::Ok);
+
+    Element rigid;
+    rigid.kind = ElementKind::Line;
+    rigid.line.a2 = given(90.0);
+    rigid.line.length = given(3.0);
+    ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
+
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(0.0);
+    anchor.line.length = given(10.0);
+    anchor.x = given(50.0);
+    anchor.z = given(-3.0);
+    EXPECT_EQ(contour.append(anchor), AppendResult::Contradiction);
+    EXPECT_EQ(contour.size(), 3u);
+    // Н6 (дефект): текущее поведение — пересчитанный хвост остаётся
+    // «решённым» после отказа якоря.
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+}
