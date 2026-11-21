@@ -66,7 +66,7 @@ Carrier carrierOfPrevious(const Element &block, Point start, double previousAngl
             // (уточнение плана 2026-11-20: якорь следующего блока — его явный конец).
             carrier.kind = Carrier::Kind::Ray;
             carrier.origin = Point{block.x.value, block.z.value};
-            carrier.value = snappedAngle(angle + kPi);
+            carrier.value = angle + kPi;
         } else {
             // Линия-луч из начальной точки под углом (с длиной или без).
             carrier.kind = Carrier::Kind::Ray;
@@ -95,7 +95,7 @@ Carrier carrierOfNext(const Element &block, double previousAngle) {
         }
         carrier.kind = Carrier::Kind::Ray;
         carrier.origin = Point{block.x.value, block.z.value};
-        carrier.value = snappedAngle(angle + kPi);
+        carrier.value = angle + kPi;
     } else if (block.kind == ElementKind::Arc && block.arc.i.hasValue() && block.arc.k.hasValue() &&
                block.radius.hasValue()) {
         carrier.kind = Carrier::Kind::Circle;
@@ -111,14 +111,14 @@ double solvedLineAngle(const Element &block, Point start, double previousAngle, 
     if (lineAngleOf(block, previousAngle, angle)) {
         return angle;
     }
-    return snappedAngle(std::atan2(end.x - start.x, end.z - start.z));  // по хорде start → P2
+    return std::atan2(end.x - start.x, end.z - start.z);  // по хорде start → P2
 }
 
 // Касательная решённой дуги в конечной точке (рад): радиус центра к P2,
 // повёрнутый на 90° по направлению обхода (K1 справочника: касательная
 // перпендикулярна радиусу).
 double solvedArcAngle(const Element &block, Point center, Point end) {
-    const double radial = snappedAngle(std::atan2(end.x - center.x, end.z - center.z));
+    const double radial = std::atan2(end.x - center.x, end.z - center.z);
     const double quarter = kPi / 2.0;
     return block.arc.direction == ArcDirection::CounterClockwise ? radial + quarter
                                                                  : radial - quarter;

@@ -1,8 +1,6 @@
 // Пересечение двух лучей по формулам P1–P4 (D-020, D-021).
 #include "intersection.h"
 
-#include "point.h"
-
 #include <algorithm>
 #include <cmath>
 
@@ -14,9 +12,8 @@ IntersectStatus intersectLineLine(Point startA, double angleARad, Point startB, 
 
     // P1–P4: u задаётся как (sin(a), cos(a)), затем параметры s и t
     // находятся правилом Крамера для A + s*uA = B + t*uB.
-    // directionOf содержит снап (U9/D-028): осевые направления — точные 0/±1.
-    const Point directionA = directionOf(angleARad);
-    const Point directionB = directionOf(angleBRad);
+    const Point directionA{std::sin(angleARad), std::cos(angleARad)};
+    const Point directionB{std::sin(angleBRad), std::cos(angleBRad)};
     const double determinant = directionA.x * directionB.z - directionB.x * directionA.z;
     if (nearlyEqual(determinant, 0.0)) {
         return IntersectStatus::Parallel;
@@ -44,7 +41,7 @@ IntersectStatus intersectLineArc(Point startA, double angleARad, Point center, d
 
     // L1–L5: подстановка луча A + s*u в уравнение окружности с центром C
     // даёт s^2 + 2*b*s + c = 0, где b = w·u, c = |w|^2 - R^2.
-    const Point direction = directionOf(angleARad);
+    const Point direction{std::sin(angleARad), std::cos(angleARad)};
     const Point offset{startA.x - center.x, startA.z - center.z};
     const double b = offset.x * direction.x + offset.z * direction.z;
     const double c = offset.x * offset.x + offset.z * offset.z - radius * radius;
