@@ -4,3 +4,6 @@
 /build/
 app/ContoursApp/bin/
 app/ContoursApp/obj/
+
+# Внутренние документы (не для GitHub): аудиты и промпты
+audits/
