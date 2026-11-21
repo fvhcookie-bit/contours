@@ -92,6 +92,7 @@ internal sealed class SafeContour : IDisposable
     public int Size => NativeMethods.ContourSize(handle);
     public int Status(int index) => NativeMethods.ContourStatus(handle, index);
     public CcBlock Block(int index) => NativeMethods.ContourBlock(handle, index);
+    public CcPoint Start(int index) => NativeMethods.ContourStart(handle, index);
     public int OutputCount => NativeMethods.ContourOutputCount(handle);
     public string OutputLine(int index)
     {
