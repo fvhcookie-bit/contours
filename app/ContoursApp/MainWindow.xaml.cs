@@ -41,8 +41,32 @@ public partial class MainWindow : Window
     {
         foreach (string name in InputBoxNames)
             if (FindName(name) is TextBox box)
+            {
                 box.TextChanged += (_, _) => RefreshPreview();
+                box.GotKeyboardFocus += Input_GotKeyboardFocus;
+            }
         DirectionComboBox.SelectionChanged += (_, _) => RefreshPreview();
+    }
+
+    // Находка владельца: при работе хоткеями текст поля иногда оказывался
+    // выделен целиком (WPF выделяет всё содержимое при получении фокуса с
+    // клавиатуры). Снимаем такое выделение (курсор в конец); серые
+    // (вычисленные) поля фокус не принимают — фокус уходит в первое
+    // доступное поле. Клик мышью и Ctrl+A пользователя не трогаем:
+    // обработчик срабатывает только при смене фокуса.
+    private void Input_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is not TextBox box) return;
+        if (box.IsReadOnly) { FocusFirstField(); return; }
+        if (box.Text.Length > 0 && box.SelectionLength == box.Text.Length)
+            box.Select(box.Text.Length, 0);
+    }
+
+    // Если фокус остался в сером (read-only) поле после пересчёта — уводим
+    // его в первое доступное поле: ввод в серое поле всё равно не работает.
+    private void EnsureFocusEditable()
+    {
+        if (Keyboard.FocusedElement is TextBox box && box.IsReadOnly) FocusFirstField();
     }
 
     // Клавиатурные ускорители (кнопки сохранены): Enter — добавить блок или
@@ -57,7 +81,7 @@ public partial class MainWindow : Window
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.N) { e.Handled = true; Clear_Click(sender, e); return; }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key >= Key.D1 && e.Key <= Key.D4) {
             int index = e.Key - Key.D1;
-            if (index < KindComboBox.Items.Count) { KindComboBox.SelectedIndex = index; e.Handled = true; }
+            if (index < KindComboBox.Items.Count) { KindComboBox.SelectedIndex = index; e.Handled = true; FocusFirstField(); }
         }
     }
 
@@ -405,7 +429,7 @@ public partial class MainWindow : Window
             }
             finally { temp.Dispose(); }
         }
-        finally { previewRunning = false; }
+        finally { previewRunning = false; EnsureFocusEditable(); }
     }
 
     private void ResetAutoFields()
@@ -678,16 +702,8 @@ public partial class MainWindow : Window
     {
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return;
         var tag = (string)item.Tag;
-        TextBox? target = tag switch
-        {
-            "point" => XTextBox,
-            "line" => LineXTextBox,
-            "hline" => HLineZTextBox,
-            "vline" => VLineXTextBox,
-            "arc" => ArcXTextBox,
-            _ => null
-        };
-        if (target != null && !target.IsReadOnly) target.Focus();
+        foreach (var (box, _) in FieldBoxes(tag, new CcBlock()))
+            if (!box.IsReadOnly && box.IsVisible) { box.Focus(); return; }
     }
 
     private static string Format(CcField f) => f.State == 0 ? "—" : f.Value.ToString("G", CultureInfo.InvariantCulture);
