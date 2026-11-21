@@ -90,10 +90,13 @@ public partial class MainWindow : Window
     private void DmsMode_Changed(object sender, RoutedEventArgs e)
     {
         if (A1DecGroup == null || A1DmsGroup == null) return;
+        // Две галочки (у линий и у дуг) — одно состояние; синхронизируем без рекурсии.
         previewRunning = true;
         try
         {
-            bool dms = DmsModeCheckBox.IsChecked == true;
+            bool dms = ((CheckBox)sender).IsChecked == true;
+            if (DmsModeCheckBox.IsChecked != dms) DmsModeCheckBox.IsChecked = dms;
+            if (DmsModeCheckBoxArc.IsChecked != dms) DmsModeCheckBoxArc.IsChecked = dms;
             SetAngleGroupsVisibility(dms);
             ResetAutoFields();
             ConvertAngleInputs(dms);
@@ -101,6 +104,9 @@ public partial class MainWindow : Window
         finally { previewRunning = false; }
         RefreshPreview();
     }
+
+    // Режим углов (галочка видимой панели; обе всегда синхронизированы).
+    private bool DmsMode => DmsModeCheckBox.IsChecked == true;
 
     private void SetAngleGroupsVisibility(bool dms)
     {
@@ -188,7 +194,7 @@ public partial class MainWindow : Window
     private bool TryAngleField(string prefix, bool silent, out CcField field)
     {
         field = new CcField();
-        bool dms = DmsModeCheckBox.IsChecked == true;
+        bool dms = DmsMode;
         if (dms)
         {
             TextBox d = (TextBox)FindName(prefix + "DTextBox");
@@ -217,7 +223,7 @@ public partial class MainWindow : Window
         TextBox m = (TextBox)FindName(prefix + "MTextBox");
         TextBox s = (TextBox)FindName(prefix + "STextBox");
         if (f.State != 1) { dec.Clear(); d.Clear(); m.Clear(); s.Clear(); return; }
-        if (DmsModeCheckBox.IsChecked == true)
+        if (DmsMode)
         {
             (double dd, int mm, double ss) = SplitDms(f.Value);
             d.Text = DmsDegreesText(dd);
@@ -260,7 +266,7 @@ public partial class MainWindow : Window
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return false;
         string tag = (string)item.Tag; block.Kind = tag == "point" ? 0 : tag == "arc" ? 2 : 1;
         bool hasBase = TryGetBase(out double baseX, out double baseZ);
-        bool dms = DmsModeCheckBox.IsChecked == true;
+        bool dms = DmsMode;
         TextBox? x = tag switch { "point" => XTextBox, "line" => LineXTextBox, "vline" => VLineXTextBox, "arc" => ArcXTextBox, _ => null };
         TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "hline" => HLineZTextBox, "arc" => ArcZTextBox, _ => null };
         if (x != null && !TryCoordField(x, "X", baseX, hasBase, silent, out block.X)) return false;
@@ -435,7 +441,7 @@ public partial class MainWindow : Window
     // Текст для серого поля: десятичное значение или часть DMS (D-030).
     private string? AutoTextFor(TextBox box, CcField field)
     {
-        if (DmsModeCheckBox.IsChecked == true)
+        if (DmsMode)
             foreach (string prefix in AnglePrefixes)
             {
                 if (!box.Name.StartsWith(prefix, StringComparison.Ordinal) || box.Name == prefix + "TextBox") continue;
@@ -450,7 +456,7 @@ public partial class MainWindow : Window
     private System.Collections.Generic.List<(TextBox Box, CcField Field)> FieldBoxes(string tag, CcBlock b)
     {
         var pairs = new System.Collections.Generic.List<(TextBox, CcField)>();
-        bool dms = DmsModeCheckBox.IsChecked == true;
+        bool dms = DmsMode;
         switch (tag)
         {
             case "point":
