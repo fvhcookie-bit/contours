@@ -181,19 +181,36 @@ struct AnchorPin {
     double angle = 0.0;
 };
 
-// Якорь нового блока: явный конец (+ направление) → точка или луч; осевое
-// направление с перпендикулярной координатой («поверхность») → прямая;
-// дуга с центром+радиусом → здесь не поддерживается (позже).
+// Якорь нового блока (D-031, шаг 4 плана фиксов — исправление З2):
+//  - блок-точка с координатами → ограничение-точка (соединение = точка);
+//  - линия «явный конец + направление» → ОБРАТНЫЙ ЛУЧ из конца назад
+//    (angle + π, справочник §6.4 H2/H3) — соединение лежит на этом луче,
+//    якорь получает ненулевую длину от соединения до конца;
+//  - линия «осевое направление + перпендикулярная координата» → прямая-
+//    поверхность (x = const или z = const);
+//  - дуга с центром+радиусом → не поддерживается (позже).
 AnchorPin anchorPinOf(const Element &block, double previousAngle) {
     AnchorPin pin;
+    // Блок-точка: соединение обязано совпасть с точкой (S7).
+    if (block.kind == ElementKind::Point && block.x.hasValue() && block.z.hasValue()) {
+        AnchorPin pin;
+        pin.kind = AnchorPin::Kind::Point;
+        pin.origin = Point{block.x.value, block.z.value};
+        return pin;
+    }
     if (block.kind == ElementKind::Line) {
         const bool hasX = block.x.hasValue();
         const bool hasZ = block.z.hasValue();
         double angle = 0.0;
         const bool hasAngle = lineAngleOf(block, previousAngle, angle);
         if (hasX && hasZ) {
-            pin.kind = AnchorPin::Kind::Point;
+            if (!hasAngle) {
+                return pin;  // конец без направления — не якорь (носитель не построить)
+            }
+            // Явный конец + направление — обратный луч (D-031a, фикс З2).
+            pin.kind = AnchorPin::Kind::Line;
             pin.origin = Point{block.x.value, block.z.value};
+            pin.angle = angle + kPi;
             return pin;
         }
         if ((hasX || hasZ) && hasAngle) {
@@ -432,6 +449,14 @@ std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor)
 
     // Якорь решается от конца хвоста обычным порядком (шаг 4).
     const AppendResult anchorResult = appendSolvedFrom(tailEnd, anchor);
+    if (anchorResult == AppendResult::Ok && anchor.kind == ElementKind::Line &&
+        !anchor.line.length.hasValue()) {
+        // D-031a: длина якоря «явный конец + направление» — расстояние от
+        // соединения (конца хвоста) до конца якоря, статус Computed.
+        Element &added = blocks_.back();
+        added.line.length = Field{std::hypot(added.x.value - tailEnd.x, added.z.value - tailEnd.z),
+                                  FieldState::Computed};
+    }
     if (anchorResult == AppendResult::Contradiction ||
         anchorResult == AppendResult::UnresolvedPrevious) {
         // Н6: якорь не добавлен — откат хвоста к исходному состоянию.

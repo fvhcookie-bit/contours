@@ -700,7 +700,7 @@ TEST(Contour, ChamferTailContinuationStubStart) {
     EXPECT_NEAR(contour.startOf(3).z, -2.0 * 0.7071067811865476, 0.001);
 }
 
-TEST(Contour, DISABLED_ExplicitEndAnchorClosesTailByReverseRay) {
+TEST(Contour, ExplicitEndAnchorClosesTailByReverseRay) {
     // Аудит 2026-11-22, S5 (З2): якорь «явный конец + направление» должен
     // закрывать хвост обратным лучом (D-031a): свободный до (50,0), жёсткий
     // до (50,−3), якорь (50,−3)→(50,−1) длиной 2. Сейчас якорь трактуется
@@ -739,7 +739,7 @@ TEST(Contour, DISABLED_ExplicitEndAnchorClosesTailByReverseRay) {
     EXPECT_EQ(contour.block(3).line.length.state, FieldState::Computed);
 }
 
-TEST(Contour, DISABLED_DegenerateExplicitEndAnchorZeroLength) {
+TEST(Contour, DegenerateExplicitEndAnchorZeroLength) {
     // Аудит 2026-11-22, S6 (З2): конец якоря ровно в (50,−3) — соединение
     // совпадает с концом якоря, якорь вырожденный нулевой длины. Ожидание
     // после фикса — Ok с нулевой длиной. Вопрос владельцу: желателен ли
@@ -776,7 +776,7 @@ TEST(Contour, DISABLED_DegenerateExplicitEndAnchorZeroLength) {
     EXPECT_NEAR(contour.block(3).z.value, -3.0, 0.001);
 }
 
-TEST(Contour, DISABLED_PointBlockClosesTail) {
+TEST(Contour, PointBlockClosesTail) {
     // Аудит 2026-11-22, S7 (З2): точка-блок (50,−3) — якорь-ограничение-точка
     // по D-031: хвост закрывается точкой, статусы → «решён», точка стартует
     // в соединении (50,−3). Сейчас точка вообще не закрывает хвост
