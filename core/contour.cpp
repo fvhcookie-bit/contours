@@ -235,9 +235,14 @@ AppendResult Contour::append(const Element &block) {
 
     if (states_.back().status != SolveStatus::Solved) {
         // Пополнение хвоста (D-031): направленная линия без конца ложится
-        // в хвост со статусом «мало данных» и неизвестным началом.
-        if (appendTailMember(block)) {
+        // в хвост со статусом «мало данных» и неизвестным началом; при
+        // неструктурном хвосте — отказ без изменения состояния (З1).
+        AppendResult tailFailure = AppendResult::Ok;
+        if (appendTailMember(block, tailFailure)) {
             return AppendResult::Ok;
+        }
+        if (tailFailure != AppendResult::Ok) {
+            return tailFailure;
         }
         // Каскад закрытия хвоста (D-031): хвост структурный (2+ участников) —
         // пробуем закрыть его якорем. Хвост из одного блока и особые случаи
@@ -283,9 +288,33 @@ AppendResult Contour::appendFirstPoint(const Element &block) {
 // Пополнение хвоста (D-031). Пара примера 5 (длина-без-угла + угол-без-длины)
 // сюда не попадает: её целиком решает доопределение одного шага
 // (resolvePreviousByNew), в хвост угол-без-длины не добавляется.
-bool Contour::appendTailMember(const Element &block) {
+//
+// З1 (аудит 2026-11-22): хвост обязан оставаться структурным. Новый блок
+// добавляется только если весь суффикс нерешённых блоков состоит из
+// участников хвоста и длины положительны; иначе — отказ TailUnresolved
+// (блок не добавляется, состояние контура не меняется).
+bool Contour::appendTailMember(const Element &block, AppendResult &failure) {
     const bool example5Pair = lineIsLengthOnly(blocks_.back()) && lineIsAngleOnly(block);
     if (!lineIsDirectedNoEnd(block) || example5Pair) {
+        return false;
+    }
+    // Структурная проверка всего суффикса: каждый нерешённый блок должен
+    // быть участником хвоста с положительной длиной (tailItemOf возвращает
+    // nullopt и для не-участника, и для длины ≤ 0).
+    const TailSpan span = tailSpanOf();
+    double runAngle = span.baseAngle;
+    for (std::size_t i = span.start; i < blocks_.size(); ++i) {
+        if (!tailItemOf(blocks_.at(i), runAngle).has_value()) {
+            // Неструктурный хвост: продолжать его нельзя (D-031).
+            failure = AppendResult::TailUnresolved;
+            return false;
+        }
+        runAngle = tailItemOf(blocks_.at(i), runAngle).value().angle;
+    }
+    // Длина нового жёсткого блока — положительна (Н5-согласованность с
+    // tailItemOf; свободный блок длины не имеет).
+    if (block.line.length.hasValue() && block.line.length.value <= 0.0) {
+        failure = AppendResult::Contradiction;
         return false;
     }
     blocks_.push_back(block);
@@ -389,14 +418,29 @@ std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor)
         return AppendResult::UnresolvedPrevious;
     }
 
+    // Снимок хвоста для отката: Н6 (аудит 2026-11-22) — при отказе якоря
+    // контракт «отказ = ничего не изменилось», пересчитанный хвост
+    // восстанавливается к недоопределённому состоянию.
+    const std::vector<Element> tailBlocksBackup(blocks_.begin() + static_cast<long>(span.start),
+                                                blocks_.end());
+    const std::vector<BlockState> tailStatesBackup(states_.begin() +
+                                                       static_cast<long>(span.start),
+                                                   states_.end());
+
     // Прямой пересчёт хвоста; конец хвоста — начало якоря.
     const Point tailEnd = recalcTail(span, tail, connection.value());
 
-    // Якорь решается от конца хвоста обычным порядком (шаг 4). При
-    // противоречии якоря пересчитанный хвост остаётся решённым — известный
-    // дефект Н6 аудита 2026-11-22 (нарушение «отказ = ничего не изменилось»);
-    // откат будет добавлен в шаге 3 плана фиксов.
-    return appendSolvedFrom(tailEnd, anchor);
+    // Якорь решается от конца хвоста обычным порядком (шаг 4).
+    const AppendResult anchorResult = appendSolvedFrom(tailEnd, anchor);
+    if (anchorResult == AppendResult::Contradiction ||
+        anchorResult == AppendResult::UnresolvedPrevious) {
+        // Н6: якорь не добавлен — откат хвоста к исходному состоянию.
+        for (std::size_t k = 0; k < tailBlocksBackup.size(); ++k) {
+            blocks_.at(span.start + k) = tailBlocksBackup.at(k);
+            states_.at(span.start + k) = tailStatesBackup.at(k);
+        }
+    }
+    return anchorResult;
 }
 
 // Шаг 2: доопределение предыдущего блока новым — пара примера 5
@@ -404,14 +448,19 @@ std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor)
 // следующего блока») или пересечение носителей (D-021).
 std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendResult &failure) {
     Element &previous = blocks_.back();
-    // З1 (аудит 2026-11-22): у висящего блока хвоста начало неизвестно
-    // (nullopt). До фикса в шаге 3 плана доопределение работает от
-    // заглушки (0,0) — дефектное поведение сохранено намеренно (через
-    // startOf его фиксирует зелёный тест ChamferTailContinuationStubStart).
-    const Point previousStart = states_.back().start.value_or(Point{0.0, 0.0});
+    // З1 (аудит 2026-11-22, исправлено в шаге 3): у висящего блока хвоста
+    // начало неизвестно — доопределение «шагом 2» от фальшивой точки
+    // запрещено. Известный старт бывает только у решённого предыдущего
+    // (но тогда шаг 2 не вызывается) или у блока после решённого.
+    if (!states_.back().start.has_value()) {
+        failure = AppendResult::TailUnresolved;
+        return std::nullopt;
+    }
+    const Point previousStart = states_.back().start.value();
     const std::size_t last = blocks_.size() - 1;
-    // Угол элемента перед доопределяемым (для a2). У висящего соседа
-    // это заглушка 0.0 — часть того же дефекта З1, сохранена до шага 3.
+    // Угол элемента перед доопределяемым (для a2). У висящего соседа угол
+    // неизвестен — but такой случай отсечён проверкой старта выше: шаг 2
+    // работает только с блоком, у которого известен старт.
     const double previousAngle = last > 0 ? states_.at(last - 1).angle : 0.0;
 
     if (lineIsLengthOnly(previous) && lineIsAngleOnly(block)) {

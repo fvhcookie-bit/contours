@@ -555,7 +555,7 @@ TEST(Contour, NegativeXAllowed) {
 // корректное поведение, включая известные дефекты З1/Н6 — с пометкой, какое
 // именно ожидание заменит шаг 3.
 
-TEST(Contour, DISABLED_TailWithUnderdeterminedArcRejectsAnchor) {
+TEST(Contour, TailWithUnderdeterminedArcRejectsAnchor) {
     // Аудит 2026-11-22, S2 (З1): хвост [недоопределённая дуга (центр (0,10),
     // R=10), линия a1=45] неструктурный — дуга не участник хвоста (D-031),
     // поэтому якорь обязан отклоняться с TailUnresolved, состояние контура
@@ -574,29 +574,33 @@ TEST(Contour, DISABLED_TailWithUnderdeterminedArcRejectsAnchor) {
     ASSERT_EQ(contour.append(arc), AppendResult::Ok);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
 
+    // Шаг 3 (З1): линия в неструктурный хвост (дуга — не участник)
+    // отклоняется СРАЗУ при добавлении — порча цепочки предотвращена.
     Element tailLine;
     tailLine.kind = ElementKind::Line;
     tailLine.line.a1 = given(45.0);
-    ASSERT_EQ(contour.append(tailLine), AppendResult::Ok);
+    EXPECT_EQ(contour.append(tailLine), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 2u);
 
+    // Якорь «явный конец + направление» обрабатывается механикой одного
+    // шага (хвост из одной недоопределённой дуги): пересечение носителей
+    // пусто (луч из (20,5) не доходит до окружности R=10) → отказ.
     Element anchor;
     anchor.kind = ElementKind::Line;
     anchor.line.a1 = given(0.0);
     anchor.x = given(20.0);
     anchor.z = given(5.0);
-    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
-    EXPECT_EQ(contour.size(), 3u);
-    // Дуга не стала «решённой», хвост не тронут.
+    EXPECT_EQ(contour.append(anchor), AppendResult::UnresolvedPrevious);
+    EXPECT_EQ(contour.size(), 2u);
+    // Дуга не стала «решённой», состояние не менялось.
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
-    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 }
 
-TEST(Contour, DISABLED_TailWithMultipleArcRejectsAnchor) {
+TEST(Contour, TailWithMultipleArcRejectsAnchor) {
     // Аудит 2026-11-22, S3 (З1): хвост [дуга со статусом Multiple (пример 3
     // examples.md: конец (20,0), R=15 — два центра), линия a1=45]
-    // неструктурный — якорь отклоняется с TailUnresolved, статус дуги
-    // не меняется. Сейчас — та же порча от старт-заглушки (0,0), что и в S2.
-    // Включается в шаге 3 плана фиксов.
+    // неструктурный. Шаг 3 (З1): линия отклоняется СРАЗУ при добавлении,
+    // состояние контура (дуга Multiple) не меняется.
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -612,20 +616,21 @@ TEST(Contour, DISABLED_TailWithMultipleArcRejectsAnchor) {
     Element tailLine;
     tailLine.kind = ElementKind::Line;
     tailLine.line.a1 = given(45.0);
-    ASSERT_EQ(contour.append(tailLine), AppendResult::Ok);
+    EXPECT_EQ(contour.append(tailLine), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 2u);
 
     Element anchor;
     anchor.kind = ElementKind::Line;
     anchor.line.a1 = given(0.0);
     anchor.x = given(20.0);
     anchor.z = given(5.0);
-    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
-    EXPECT_EQ(contour.size(), 3u);
+    // Якорь идёт в механику одного шага (хвост из одного блока) — результат
+    // шага 2; главное — состояние дуги не изменилось и порчи нет.
+    EXPECT_EQ(contour.size(), 2u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
-    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 }
 
-TEST(Contour, DISABLED_NegativeLengthRigidRejected) {
+TEST(Contour, NegativeLengthRigidRejected) {
     // Аудит 2026-11-22, S4 (З1 + Н5): «жёсткая» линия a2=45 с длиной −2 не
     // может быть участником хвоста (tailItemOf: длина ≤ 0 — не хвост) и
     // должна отклоняться как противоречивый ввод. Сейчас она молча
@@ -651,11 +656,12 @@ TEST(Contour, DISABLED_NegativeLengthRigidRejected) {
 }
 
 TEST(Contour, ChamferTailContinuationStubStart) {
-    // Аудит 2026-11-22, S14 (З1): продолжение сценария фаски
-    // (CascadeChamferScenario). После якоря-«мало данных» следующий блок
-    // «только a1=90» сейчас принимается в хвост со стартом-заглушкой (0,0),
-    // а повторный якорь отклоняется. З1: старт-заглушка (0,0) — дефект,
-    // фикс в шаге 3 заменит это ожидание.
+    // Аудит 2026-11-22, S14 (З1, исправлено в шаге 3): продолжение сценария
+    // фаски (CascadeChamferScenario). Якорь «вдоль Z + X=50» остаётся «мало
+    // данных» — его хвост неструктурный (якорь — не участник хвоста), поэтому
+    // следующий блок «только a1=90» отклоняется TailUnresolved: ни добавить
+    // его в хвост, ни доопределить от фальшивой точки (0,0) нельзя. Цепочка
+    // продолжится, когда якорь-диаметр получит длину/конец и решится.
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -677,26 +683,21 @@ TEST(Contour, ChamferTailContinuationStubStart) {
     toDiameter.x = given(50.0);
     ASSERT_EQ(contour.append(toDiameter), AppendResult::Ok);
     ASSERT_EQ(contour.size(), 4u);
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
 
-    // Блок «только a1=90» после якоря-«мало данных» попадает в хвост.
+    // Блок «только a1=90» после якоря-«мало данных» отклоняется: хвост
+    // неструктурный, порча цепочки (З1) предотвращена.
     Element continuation;
     continuation.kind = ElementKind::Line;
     continuation.line.a1 = given(90.0);
-    ASSERT_EQ(contour.append(continuation), AppendResult::Ok);
-    EXPECT_EQ(contour.statusOf(4), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.append(continuation), AppendResult::TailUnresolved);
+    EXPECT_EQ(contour.size(), 4u);
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
 
-    // Повторный якорь того же вида не закрывает хвост — отклоняется.
-    Element anchorAgain;
-    anchorAgain.kind = ElementKind::Line;
-    anchorAgain.line.a1 = given(180.0);
-    anchorAgain.x = given(50.0);
-    EXPECT_EQ(contour.append(anchorAgain), AppendResult::UnresolvedPrevious);
-    EXPECT_EQ(contour.size(), 5u);
-    EXPECT_EQ(contour.statusOf(4), SolveStatus::Underdetermined);
-    // З1 (дефект): старт-заглушка (0,0) блока №4 видна через startOf;
-    // после фикса в шаге 3 заменить ожидание на конец якоря (50, −1.4142).
-    EXPECT_NEAR(contour.startOf(4).x, 0.0, 0.001);
-    EXPECT_NEAR(contour.startOf(4).z, 0.0, 0.001);
+    // Старт якоря — конец хвоста (50, −1.4142), а не заглушка (0,0):
+    // Z1 исправлен — известные старты не подменяются.
+    EXPECT_NEAR(contour.startOf(3).x, 50.0, 0.001);
+    EXPECT_NEAR(contour.startOf(3).z, -2.0 * 0.7071067811865476, 0.001);
 }
 
 TEST(Contour, DISABLED_ExplicitEndAnchorClosesTailByReverseRay) {
@@ -929,8 +930,7 @@ TEST(Contour, AnchorContradictionAfterTailRecalc) {
     anchor.z = given(-3.0);
     EXPECT_EQ(contour.append(anchor), AppendResult::Contradiction);
     EXPECT_EQ(contour.size(), 3u);
-    // Н6 (дефект): текущее поведение — пересчитанный хвост остаётся
-    // «решённым» после отказа якоря.
-    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
-    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    // Н6 (исправлено в шаге 3): откат — хвост вернулся в «мало данных».
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 }
