@@ -124,17 +124,25 @@ CCPoint contour_start(ContourC *handle, int index) {
 }
 
 int contour_output_count(ContourC *handle) {
+    return contour_output_count_scaled(handle, 1);
+}
+
+int contour_output_count_scaled(ContourC *handle, int scale_x) {
     if (handle == nullptr) {
         return -1;
     }
-    return static_cast<int>(contour::formatContour(handle->contour).size());
+    return static_cast<int>(contour::formatContour(handle->contour, scale_x).size());
 }
 
 int contour_output_line(ContourC *handle, int index, char *buffer, int buffer_size) {
+    return contour_output_line_scaled(handle, index, 1, buffer, buffer_size);
+}
+
+int contour_output_line_scaled(ContourC *handle, int index, int scale_x, char *buffer, int buffer_size) {
     if (handle == nullptr || index < 0) {
         return -1;
     }
-    const std::vector<std::string> output = contour::formatContour(handle->contour);
+    const std::vector<std::string> output = contour::formatContour(handle->contour, scale_x);
     if (index >= static_cast<int>(output.size())) {
         return -1;
     }

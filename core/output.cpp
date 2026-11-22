@@ -20,7 +20,7 @@ std::string formatNumber(double value) {
 
 }  // namespace
 
-std::vector<std::string> formatContour(const Contour &contour) {
+std::vector<std::string> formatContour(const Contour &contour, double scale_x) {
     std::vector<std::string> output;
     for (std::size_t index = 0; index < contour.size(); ++index) {
         if (contour.statusOf(index) != SolveStatus::Solved) {
@@ -37,7 +37,7 @@ std::vector<std::string> formatContour(const Contour &contour) {
 
         const std::string prefix = current.kind == ElementKind::Arc ? "R" : "P";
         std::string line = prefix + std::to_string(number) + " - X" +
-                           formatNumber(current.x.value) + " Z" + formatNumber(current.z.value);
+                           formatNumber(current.x.value * scale_x) + " Z" + formatNumber(current.z.value);
         if (current.kind == ElementKind::Arc) {
             line += " R" + formatNumber(current.radius.value);
         }

@@ -79,6 +79,24 @@ TEST(ContourC, Example1ChainOutput) {
     contour_destroy(handle);
 }
 
+TEST(ContourC, ScaledOutputAndLegacyOutput) {
+    ContourC *handle = contour_create();
+    const CCBlock first = point(2.0, 0.0);
+    ASSERT_EQ(contour_append(handle, &first), CC_APPEND_OK);
+    const CCBlock second = lineToEnd(4.0, -1.0);
+    ASSERT_EQ(contour_append(handle, &second), CC_APPEND_OK);
+
+    EXPECT_EQ(contour_output_count_scaled(handle, 2), 2);
+    EXPECT_EQ(outputLine(handle, 0), "P1 - X2.000 Z0.000");
+    char buffer[64]{};
+    const int length = contour_output_line_scaled(handle, 1, 2, buffer, sizeof(buffer));
+    ASSERT_GT(length, 0);
+    EXPECT_STREQ(buffer, "P2 - X8.000 Z-1.000");
+    EXPECT_EQ(contour_output_count(handle), 2);
+    EXPECT_EQ(outputLine(handle, 1), "P2 - X4.000 Z-1.000");
+    contour_destroy(handle);
+}
+
 TEST(ContourC, OutputBufferTwoPhase) {
     ContourC *handle = contour_create();
     const CCBlock first = point(40.0, 0.0);

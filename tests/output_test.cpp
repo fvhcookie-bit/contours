@@ -68,6 +68,27 @@ TEST(Output, Example2Arc) {
     EXPECT_EQ(output.at(1), "R2 - X20.000 Z-20.000 R10.000");
 }
 
+TEST(Output, ScalesXCoordinatesButNotArcRadius) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(2.0, 0.0)), AppendResult::Ok);
+    ASSERT_EQ(contour.append(lineToEnd(4.0, -1.0)), AppendResult::Ok);
+
+    const auto output = formatContour(contour, 2.0);
+    ASSERT_EQ(output.size(), 2u);
+    EXPECT_EQ(output.at(0), "P1 - X4.000 Z0.000");
+    EXPECT_EQ(output.at(1), "P2 - X8.000 Z-1.000");
+
+    Contour arcContour;
+    ASSERT_EQ(arcContour.append(point(2.0, 0.0)), AppendResult::Ok);
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.x = given(2.0);
+    arc.z = given(-2.0);
+    arc.radius = given(1.0);
+    ASSERT_EQ(arcContour.append(arc), AppendResult::Ok);
+    EXPECT_EQ(formatContour(arcContour, 2.0).at(1), "R2 - X4.000 Z-2.000 R1.000");
+}
+
 TEST(Output, PartialWhenUnderdetermined) {
     Contour contour;
     ASSERT_EQ(contour.append(point(10.0, 0.0)), AppendResult::Ok);
