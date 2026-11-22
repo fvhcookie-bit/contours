@@ -558,8 +558,8 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
             const Point w{lineC.origin.x - rayC.origin.x, lineC.origin.z - rayC.origin.z};
             const double sRay = (w.x * dirLine.z - dirLine.x * w.z) / det;
             if (sRay >= -kCompareTolerance) {
-                points.push_back(Point{rayC.origin.x + sRay * dirRay.x,
-                                       rayC.origin.z + sRay * dirRay.z});
+                points.push_back(
+                    Point{rayC.origin.x + sRay * dirRay.x, rayC.origin.z + sRay * dirRay.z});
                 status = IntersectStatus::One;
             } else {
                 status = IntersectStatus::None;
@@ -584,11 +584,9 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
         const Carrier &lineC =
             previousCarrier.kind == Carrier::Kind::Circle ? nextCarrier : previousCarrier;
         const Point dir{std::sin(lineC.value), std::cos(lineC.value)};
-        const Point offset{lineC.origin.x - circleC.origin.x,
-                           lineC.origin.z - circleC.origin.z};
+        const Point offset{lineC.origin.x - circleC.origin.x, lineC.origin.z - circleC.origin.z};
         const double b = offset.x * dir.x + offset.z * dir.z;
-        const double c = offset.x * offset.x + offset.z * offset.z -
-                         circleC.value * circleC.value;
+        const double c = offset.x * offset.x + offset.z * offset.z - circleC.value * circleC.value;
         const double discriminant = b * b - c;
         const double toleranceSquared = kCompareTolerance * kCompareTolerance;
         if (discriminant < -toleranceSquared) {
@@ -598,8 +596,8 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
             const double root1 = -b - rootDistance;
             const double root2 = -b + rootDistance;
             const auto pushRoot = [&](double root) {
-                points.push_back(Point{lineC.origin.x + root * dir.x,
-                                       lineC.origin.z + root * dir.z});
+                points.push_back(
+                    Point{lineC.origin.x + root * dir.x, lineC.origin.z + root * dir.z});
             };
             pushRoot(root1);
             pushRoot(root2);
