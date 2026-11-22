@@ -713,8 +713,8 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
             // (X задан, Z = старт) → D-032.2: все пустые ячейки Computed.
             appended.z = Field{start.z, FieldState::Given};
             appended.line.a1 = Field{90.0, FieldState::Computed};
-            appended.line.length = Field{std::abs(appended.x.value - start.x),
-                                         FieldState::Computed};
+            appended.line.length =
+                Field{std::abs(appended.x.value - start.x), FieldState::Computed};
             blocks_.push_back(appended);
             BlockState solvedState;
             solvedState.start = start;
@@ -736,8 +736,8 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
             }
             appended.x = Field{start.x, FieldState::Given};
             appended.line.a1 = Field{0.0, FieldState::Computed};
-            appended.line.length = Field{std::abs(appended.z.value - start.z),
-                                         FieldState::Computed};
+            appended.line.length =
+                Field{std::abs(appended.z.value - start.z), FieldState::Computed};
             blocks_.push_back(appended);
             BlockState solvedState;
             solvedState.start = start;
@@ -865,8 +865,7 @@ Point Contour::recalcTail(const TailSpan &span, const std::vector<TailItem> &tai
         // D-032.2: закрываемый хвост — все пустые ячейки Computed (начало
         // определено, конец вычислен): угол движения и длина.
         if (!tailBlock.line.a1.hasValue() && !tailBlock.line.a2.hasValue()) {
-            tailBlock.line.a1 =
-                Field{item.angle * 180.0 / kPi, FieldState::Computed};
+            tailBlock.line.a1 = Field{item.angle * 180.0 / kPi, FieldState::Computed};
         }
         if (!tailBlock.line.length.hasValue() &&
             !(tailBlock.line.a1.hasValue() && tailBlock.line.a2.hasValue())) {
