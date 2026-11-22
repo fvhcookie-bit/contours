@@ -1,7 +1,5 @@
 /vendor/engineering-standard/
 /build/
-/vendor/engineering-standard/
-/build/
 app/ContoursApp/bin/
 app/ContoursApp/obj/
 

@@ -411,7 +411,7 @@ TEST(Contour, CascadeChamferScenario) {
 
     Element toDiameter;
     toDiameter.kind = ElementKind::Line;
-    toDiameter.line.a1 = given(180.0);  // вдоль X (в −X: от торца к диаметру)
+    toDiameter.line.a1 = given(180.0);  // вдоль −Z (аудит Н9: движение вдоль Z)
     toDiameter.x = given(50.0);         // пин-поверхность x = 50
     EXPECT_EQ(contour.append(toDiameter), AppendResult::Ok);
 

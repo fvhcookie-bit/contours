@@ -684,7 +684,7 @@ public partial class MainWindow : Window
         ExitEditMode();
         contour.Clear(); RefreshLists(); RefreshKindComboBox();
         ClearInputFields();
-        ResultText.Text = "Контур очищен.";  // находка З5: поля ввода тоже очищаются
+        ResultText.Text = "Контур очищен.";  // поля ввода тоже очищаются (находка приёмки 2026-11-20)
         FocusFirstField();
     }
 
