@@ -771,6 +771,38 @@ TEST(Contour, CascadeChamferAtConeStart) {
     EXPECT_NEAR(contour.block(2).line.a1.value, -45.0, 1e-9);
 }
 
+TEST(Contour, CascadeBlockGivenRebuildKeepsGeometry) {
+    Contour original;
+    original.append(point(0.0, 0.0));
+    Element face;
+    face.kind = ElementKind::Line;
+    face.z = given(0.0);
+    face.line.a1 = given(90.0);
+    original.append(face);
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.z = given(-2.0);
+    chamfer.line.a1 = given(-45.0);
+    original.append(chamfer);
+    Element cone;
+    cone.kind = ElementKind::Line;
+    cone.x = given(12.5);
+    cone.z = given(-58.0);
+    cone.line.a1 = given(-2.8555555556);
+    original.append(cone);
+
+    Contour rebuilt;
+    for (std::size_t index = 0; index < original.size(); ++index) {
+        Element clean = original.blockGiven(index);
+        ASSERT_EQ(rebuilt.append(clean), AppendResult::Ok);
+    }
+    for (std::size_t index = 0; index < original.size(); ++index) {
+        EXPECT_EQ(rebuilt.statusOf(index), original.statusOf(index));
+        EXPECT_NEAR(rebuilt.block(index).x.value, original.block(index).x.value, 1e-9);
+        EXPECT_NEAR(rebuilt.block(index).z.value, original.block(index).z.value, 1e-9);
+    }
+}
+
 TEST(Contour, CascadeChamferAtConeStartEquivalentSlopes) {
     const auto build = [](double chamferAngle, double coneAngle) {
         Contour result;
