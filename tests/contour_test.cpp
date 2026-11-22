@@ -394,7 +394,7 @@ TEST(Contour, Example7BothDirectionsZ) {
 // Случай владельца: P1(0,0) → P2 неявно (a1=90 без конца) → P3 (X10, Z−1,
 // a1=−45). −45 и 135 — один наклон прямой; соединение на луче подхода
 // в (9,0), фаска до (10,−1), длина √5 ≈ 2.2361.
-TEST(Contour, DISABLED_ExplicitEndAngleIsLineConstraint) {
+TEST(Contour, ExplicitEndAngleIsLineConstraint) {
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -421,7 +421,7 @@ TEST(Contour, DISABLED_ExplicitEndAngleIsLineConstraint) {
 }
 
 // Эквивалентность наклона: 165 ≡ −15 (mod 180°) — тот же результат.
-TEST(Contour, DISABLED_SlopeEquivalenceMod180) {
+TEST(Contour, SlopeEquivalenceMod180) {
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -445,7 +445,7 @@ TEST(Contour, DISABLED_SlopeEquivalenceMod180) {
 // Направление движения после решения — по фактической хорде (для a2
 // следующего блока): подход решён наклонной прямой, его фактический угол
 // 90° (вдоль X), следующий блок a2 отсчитывается от него.
-TEST(Contour, DISABLED_SolvedSlopeAngleForNextA2) {
+TEST(Contour, SolvedSlopeAngleForNextA2) {
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -740,7 +740,7 @@ TEST(Contour, CascadeChamferAtConeStart) {
     Element chamfer;
     chamfer.kind = ElementKind::Line;
     chamfer.z = given(-2.0);
-    chamfer.line.a1 = given(45.0);
+    chamfer.line.a1 = given(-45.0);
     ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 
@@ -748,22 +748,57 @@ TEST(Contour, CascadeChamferAtConeStart) {
     cone.kind = ElementKind::Line;
     cone.x = given(12.5);
     cone.z = given(-58.0);
-    cone.line.a1 = given(2.8555555556);
+    cone.line.a1 = given(-2.8555555556);
     ASSERT_EQ(contour.append(cone), AppendResult::Ok);
 
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
     EXPECT_EQ(contour.statusOf(3), SolveStatus::Solved);
-    EXPECT_NEAR(contour.block(1).x.value, 13.294, 0.001);
+    EXPECT_NEAR(contour.block(1).x.value, 7.706, 0.001);
     EXPECT_NEAR(contour.block(1).z.value, 0.0, 0.001);
-    EXPECT_NEAR(contour.block(2).x.value, 15.294, 0.001);
+    EXPECT_NEAR(contour.block(2).x.value, 9.706, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -2.0, 0.001);
     EXPECT_NEAR(contour.block(2).line.length.value, 2.828427, 0.001);
     EXPECT_EQ(contour.block(2).line.length.state, FieldState::Computed);
-    EXPECT_NEAR(contour.block(1).line.length.value, 13.294, 0.001);
+    EXPECT_NEAR(contour.block(1).line.length.value, 7.706, 0.001);
+    EXPECT_LT(contour.block(1).x.value, contour.block(2).x.value);
+    EXPECT_LT(contour.block(2).x.value, contour.block(3).x.value);
     EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
     EXPECT_NEAR(contour.block(3).x.value, 12.5, 0.001);
     EXPECT_NEAR(contour.block(3).z.value, -58.0, 0.001);
+    EXPECT_NEAR(contour.block(2).line.a1.value, -45.0, 1e-9);
+}
+
+TEST(Contour, CascadeChamferAtConeStartEquivalentSlopes) {
+    const auto build = [](double chamferAngle, double coneAngle) {
+        Contour result;
+        result.append(point(0.0, 0.0));
+        Element face;
+        face.kind = ElementKind::Line;
+        face.z = given(0.0);
+        face.line.a1 = given(90.0);
+        result.append(face);
+        Element chamfer;
+        chamfer.kind = ElementKind::Line;
+        chamfer.z = given(-2.0);
+        chamfer.line.a1 = given(chamferAngle);
+        result.append(chamfer);
+        Element cone;
+        cone.kind = ElementKind::Line;
+        cone.x = given(12.5);
+        cone.z = given(-58.0);
+        cone.line.a1 = given(coneAngle);
+        EXPECT_EQ(result.append(cone), AppendResult::Ok);
+        return result;
+    };
+    Contour base = build(-45.0, -2.8555555556);
+    Contour equivalent = build(135.0, 177.1444444444);
+    for (std::size_t index = 1; index < 4; ++index) {
+        EXPECT_EQ(base.statusOf(index), SolveStatus::Solved);
+        EXPECT_EQ(equivalent.statusOf(index), SolveStatus::Solved);
+        EXPECT_NEAR(base.block(index).x.value, equivalent.block(index).x.value, 0.001);
+        EXPECT_NEAR(base.block(index).z.value, equivalent.block(index).z.value, 0.001);
+    }
 }
 
 TEST(Contour, CascadePinnedEndParallelToAnchorRejectedWithoutMutation) {
@@ -783,7 +818,7 @@ TEST(Contour, CascadePinnedEndParallelToAnchorRejectedWithoutMutation) {
     parallelAnchor.kind = ElementKind::Line;
     parallelAnchor.x = given(12.5);
     parallelAnchor.z = given(-58.0);
-    parallelAnchor.line.a1 = given(90.0);
+    parallelAnchor.line.a1 = given(0.0);
     EXPECT_EQ(contour.append(parallelAnchor), AppendResult::UnresolvedPrevious);
     EXPECT_EQ(contour.size(), 3u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
