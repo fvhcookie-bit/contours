@@ -315,23 +315,6 @@ public partial class MainWindow : Window
         TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "hline" => HLineZTextBox, "arc" => ArcZTextBox, _ => null };
         if (x != null && !TryCoordField(x, "X", baseX, hasBase, silent, out block.X)) return false;
         if (z != null && !TryCoordField(z, "Z", baseZ, hasBase, silent, out block.Z)) return false;
-        bool xGiven = block.X.State == 1;
-        bool zGiven = block.Z.State == 1;
-
-        // D-029: свободная линия, задана ровно одна координата, остальные поля
-        // пусты — вторая координата наследуется подстановкой из конца
-        // предыдущего решённого блока (как в Г/В). Явный угол не задаётся:
-        // получается отрезок до точки (X, Z) — точные координаты без тригонометрии.
-        if (tag == "line" && (xGiven != zGiven) && IsEmpty(LengthTextBox) &&
-            AngleInputEmpty("A1", dms) && AngleInputEmpty("A2", dms))
-        {
-            if (hasBase)
-            {
-                if (xGiven) block.Z = GivenField(baseZ); else block.X = GivenField(baseX);
-            }
-            return true;
-        }
-
         if (tag == "line") return TryField(LengthTextBox, "Длина", silent, out block.Line.Length) && TryAngleField("A1", silent, out block.Line.A1) && TryAngleField("A2", silent, out block.Line.A2);
         if (tag == "hline" || tag == "vline")
         {
@@ -457,6 +440,11 @@ public partial class MainWindow : Window
             ResetAutoFields();
             if (!PanelHasInput()) return;
             if (!BuildBlockFromInputs(out CcBlock draft, silent: true)) return;
+            bool singleCoordinateWithoutDirection = KindComboBox.SelectedItem is ComboBoxItem lineItem &&
+                (string)lineItem.Tag == "line" &&
+                ((draft.X.State != 0) != (draft.Z.State != 0)) &&
+                IsEmpty(LengthTextBox) && AngleInputEmpty("A1", DmsMode) && AngleInputEmpty("A2", DmsMode);
+            if (singleCoordinateWithoutDirection) return;
             SafeContour temp = new SafeContour();
             try
             {
