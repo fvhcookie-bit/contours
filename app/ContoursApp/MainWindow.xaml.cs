@@ -402,10 +402,46 @@ public partial class MainWindow : Window
         field = new CcField();
         if (box.IsReadOnly) return true;  // серое автозаполненное поле в блок не входит
         if (string.IsNullOrWhiteSpace(box.Text)) return true;
+        // «=» — запрос вычисления (D-032): поле свободно, значение будет
+        // подставлено как Given после решения (ComputeRequestedFields).
+        if (box.Text.Trim() == "=") return true;
         if (!double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
         { if (!silent) { ResultText.Text = $"Поле «{name}» должно содержать число с точкой."; box.Focus(); } return false; }
         field = new CcField { Value = value, State = 1 };
         return true;
+    }
+
+    // Список полей с «=» в активной панели (запрос вычисления → Given).
+    private System.Collections.Generic.List<TextBox> ComputeRequestedBoxes()
+    {
+        var requested = new System.Collections.Generic.List<TextBox>();
+        foreach (string name in InputBoxNames)
+            if (FindName(name) is TextBox box && box.Visibility == Visibility.Visible &&
+                !box.IsReadOnly && !IsEmpty(box) && box.Text.Trim() == "=")
+                requested.Add(box);
+        return requested;
+    }
+
+    // После успешного предпросмотра: поля с «=» получают вычисленное значение
+    // как Given — обычный редактируемый ввод (D-032 семантика).
+    private void ApplyComputeRequests(CcBlock b)
+    {
+        if (KindComboBox.SelectedItem is not ComboBoxItem item) return;
+        string tag = (string)item.Tag;
+        foreach (var box in ComputeRequestedBoxes())
+        {
+            foreach (var (candidate, field) in FieldBoxes(tag, b))
+            {
+                if (!ReferenceEquals(candidate, box) || field.State == 0) continue;
+                previewRunning = true;
+                try
+                {
+                    box.Text = FieldText(field);  // Given: белый, редактируемый
+                }
+                finally { previewRunning = false; }
+                break;
+            }
+        }
     }
 
     // --- Живой предпросмотр (D-029): черновик блока добавляется во временный
@@ -432,7 +468,11 @@ public partial class MainWindow : Window
                 }
                 int result = temp.Append(ref draft);
                 if (result == (int)CcAppendResult.Ok)
-                    FillComputedFields(temp.Block(temp.Size - 1));
+                {
+                    CcBlock solved = temp.Block(temp.Size - 1);
+                    FillComputedFields(solved);
+                    ApplyComputeRequests(solved);  // «=» → Given-текст (D-032)
+                }
                 else
                     ResultText.Text = AppendMessage((CcAppendResult)result);
             }
@@ -481,14 +521,55 @@ public partial class MainWindow : Window
         if (DmsMode)
             foreach (string prefix in AnglePrefixes)
                 if (!AngleInputEmpty(prefix, dms: true)) activeGroups.Add(prefix);
+        // Баг приёмки 2026-11-22: координатные поля не блокируются серым,
+        // пока пользователь вводит их сам. Серая вторая координата линии —
+        // только если задан угол (тогда она реально вычислена из проекции).
+        bool angleGiven = tag == "line" && (!AngleInputEmpty("A1", DmsMode) || !AngleInputEmpty("A2", DmsMode));
+        var userCoordFields = new System.Collections.Generic.HashSet<TextBox>();
+        if (!angleGiven)
+        {
+            foreach (string name in new[] { "LineXTextBox", "LineZTextBox", "XTextBox", "ZTextBox",
+                                            "ArcXTextBox", "ArcZTextBox" })
+                if (FindName(name) is TextBox tb && !IsEmpty(tb)) userCoordFields.Add(tb);
+        }
         foreach (var (box, field) in FieldBoxes(tag, b))
         {
             if (box.IsReadOnly || !IsEmpty(box) || field.State == 0) continue;
             string? group = AngleGroupOf(box);
             if (group != null && activeGroups.Contains(group)) continue;
+            // Координата-сосед вводимого координатного поля не серая (баг 1).
+            if (!angleGiven && userCoordFields.Count > 0 && IsCoordinateBox(box) &&
+                HasCoordinateInput()) continue;
             string? text = AutoTextFor(box, field);
             if (text != null) MarkComputed(box, text);
         }
+    }
+
+    // Это координатное поле (X/Z любого типа блока)?
+    private static bool IsCoordinateBox(TextBox box)
+    {
+        return box.Name == "XTextBox" || box.Name == "ZTextBox" ||
+               box.Name == "LineXTextBox" || box.Name == "LineZTextBox" ||
+               box.Name == "ArcXTextBox" || box.Name == "ArcZTextBox" ||
+               box.Name == "HLineZTextBox" || box.Name == "VLineXTextBox";
+    }
+
+    // Есть ли ввод хотя бы в одном координатном поле активной панели.
+    private bool HasCoordinateInput()
+    {
+        if (KindComboBox.SelectedItem is not ComboBoxItem item) return false;
+        string tag = (string)item.Tag;
+        foreach (string name in tag switch
+        {
+            "point" => new[] { "XTextBox", "ZTextBox" },
+            "line" => new[] { "LineXTextBox", "LineZTextBox" },
+            "hline" => new[] { "HLineZTextBox" },
+            "vline" => new[] { "VLineXTextBox" },
+            "arc" => new[] { "ArcXTextBox", "ArcZTextBox" },
+            _ => System.Array.Empty<string>()
+        })
+            if (FindName(name) is TextBox tb && !IsEmpty(tb)) return true;
+        return false;
     }
 
     // Префикс DMS-группы, если поле принадлежит углу (A1/A2/B1/B2); иначе null.

@@ -669,6 +669,12 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
                 appended.line.length = Field{result.computedLength, FieldState::Computed};
             }
             angle = solvedLineAngle(appended, start, context.previousAngle, result.end);
+            // Серый вычисленный угол (запрос владельца 2026-11-22): если
+            // углы не заданы, фактический угол движения (atan2 по хорде)
+            // записывается в a1 как Computed — UI показывает серым.
+            if (!appended.line.a1.hasValue() && !appended.line.a2.hasValue()) {
+                appended.line.a1 = Field{angle * 180.0 / kPi, FieldState::Computed};
+            }
         }
     } else {
         const ArcContext context{start};
