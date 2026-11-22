@@ -69,6 +69,10 @@ TEST(Contour, Example1Chain) {
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(2).x.value, 20.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -15.0, 0.001);
+    EXPECT_NEAR(contour.block(1).line.a1.value, -135.0, 0.001);
+    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Computed);
+    EXPECT_NEAR(contour.block(1).line.length.value, std::hypot(10.0, 10.0), 0.001);
+    EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
     // Конец первого отрезка — начало второго (непрерывность, D-005).
     EXPECT_NEAR(contour.startOf(2).x, 30.0, 0.001);
     EXPECT_NEAR(contour.startOf(2).z, -10.0, 0.001);
@@ -550,6 +554,27 @@ TEST(Contour, SameCoordinateLineClosedByChamfer) {
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(2).x.value, 24.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -13.0, 0.001);
+}
+
+TEST(Contour, AngleOnlyLineGetsComputedLengthWhenClosed) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element ray;
+    ray.kind = ElementKind::Line;
+    ray.line.a1 = given(45.0);
+    ASSERT_EQ(contour.append(ray), AppendResult::Ok);
+
+    Element end;
+    end.kind = ElementKind::Line;
+    end.line.a1 = given(180.0);
+    end.x = given(10.0);
+    end.z = given(10.0);
+    ASSERT_EQ(contour.append(end), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).line.length.value, std::hypot(10.0, 10.0), 0.001);
+    EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
+    EXPECT_NEAR(contour.block(1).line.a1.value, 45.0, 0.001);
 }
 
 TEST(Contour, SameCoordinateXGivesLineAlongZ) {

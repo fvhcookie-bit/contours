@@ -64,9 +64,8 @@ Carrier carrierOfPrevious(const Element &block, Point start, double previousAngl
         // прямая z = const — вдоль X.
         const bool oneCoordinate = block.x.hasValue() != block.z.hasValue();
         const bool noOtherConstraints = !block.line.a2.hasValue() && !block.line.length.hasValue();
-        const bool hasGivenAngle = block.line.a1.hasValue();
         const bool angleMatchesCarrier =
-            !hasGivenAngle ||
+            !block.line.a1.hasValue() ||
             (block.x.hasValue() ? nearlyEqual(std::abs(std::sin(toRadians(block.line.a1.value))), 0.0)
                                 : nearlyEqual(std::abs(std::cos(toRadians(block.line.a1.value))), 0.0));
         const bool oneCoordLine = oneCoordinate && noOtherConstraints && angleMatchesCarrier;
@@ -662,6 +661,14 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
         double angle = 0.0;
         if (previous.kind == ElementKind::Line) {
             angle = solvedLineAngle(previous, previousStart, previousAngle, connection);
+            if (!previous.line.length.hasValue()) {
+                previous.line.length = Field{
+                    std::hypot(connection.x - previousStart.x, connection.z - previousStart.z),
+                    FieldState::Computed};
+            }
+            if (!previous.line.a1.hasValue() && !previous.line.a2.hasValue()) {
+                previous.line.a1 = Field{angle * 180.0 / kPi, FieldState::Computed};
+            }
         } else {
             angle = solvedArcAngle(previous, previousCarrier.origin, connection);
         }
@@ -761,6 +768,17 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         status = result.status;
         if (status == SolveStatus::Solved) {
             setComputedEnd(appended, result.end);
+            if (!appended.line.a1.hasValue() && !appended.line.a2.hasValue()) {
+                appended.line.a1 = Field{solvedLineAngle(appended, start, context.previousAngle,
+                                                        result.end) * 180.0 / kPi,
+                                         FieldState::Computed};
+            }
+            if (!appended.line.length.hasValue()) {
+                const double length = result.computedLength > 0.0
+                                          ? result.computedLength
+                                          : std::hypot(result.end.x - start.x, result.end.z - start.z);
+                appended.line.length = Field{length, FieldState::Computed};
+            }
             // Длина из проекции (запрос владельца: на чертеже известна
             // проекция на ось, не длина) — записывается как Computed.
             if (!appended.line.length.hasValue() && result.computedLength > 0.0) {
