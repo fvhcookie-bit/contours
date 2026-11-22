@@ -597,7 +597,8 @@ TEST(Contour, SameCoordinateXGivesLineAlongZ) {
     ASSERT_EQ(contour.append(next), AppendResult::Ok);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(1).x.value, 10.0, 0.001);
-    EXPECT_NEAR(contour.block(1).z.value, -12.0 - 2.0 / std::tan(30.0 * 3.14159265358979323846 / 180.0), 0.001);
+    EXPECT_NEAR(contour.block(1).z.value,
+                -12.0 - 2.0 / std::tan(30.0 * 3.14159265358979323846 / 180.0), 0.001);
     EXPECT_EQ(contour.block(1).z.state, FieldState::Computed);
 }
 
