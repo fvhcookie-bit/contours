@@ -144,7 +144,7 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
         if (hasX) {
             const double sine = std::sin(angleRad);
             // Угол вдоль Z + заданный X: координата либо избыточна (линия
-            // вдоль Z не меняет X — «мало данных», D-031 якорь-поверхность),
+            // вдоль Z не меняет X — «мало данных», D-031 якорь-прямая),
             // либо противоречива (X не совпадает с началом).
             if (nearlyEqual(sine, 0.0)) {
                 result.status = nearlyEqual(context.start.x, block.x.value)

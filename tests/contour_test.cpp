@@ -490,9 +490,9 @@ TEST(Contour, AngleWithLengthStaysDirectional) {
 
 // --- Правила владельца 2026-11-22 (D-032 уточнение, шаг «ступенчатый вал
 // --- и фаска»): одна координата ≠ предыдущей — осевое движение (решается
-// --- сразу); одна координата = предыдущей — прямая-носитель (a1 Computed,
+// --- сразу); одна координата = предыдущей — прямая-носитель (угол пуст,
 // --- «мало данных», конец вычисляет следующий блок); приращение фаски —
-// --- от известной координаты поверхности.
+// --- от известной координаты прямой.
 
 // Осевое движение: одна координата ≠ предыдущей — решается сразу,
 // вторая координата Given (подставлена), a1 Computed (90°).
@@ -517,24 +517,24 @@ TEST(Contour, AxisLineDifferentCoordinateSolvesAtOnce) {
     EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
 }
 
-// Та же координата → прямая-носитель: a1 Computed 90°, «мало данных»,
+// Та же координата → прямая-носитель: угол пуст, «мало данных»,
 // конец неизвестен. Приращение следующего блока считается от известной
-// координаты поверхности. Фаска (конец + наклон) закрывает носитель.
-TEST(Contour, SameCoordinateSurfaceClosedByChamfer) {
+// координаты прямой. Фаска (конец + наклон) закрывает носитель.
+TEST(Contour, SameCoordinateLineClosedByChamfer) {
     Contour contour;
 
     ASSERT_EQ(contour.append(point(10.0, -10.0)), AppendResult::Ok);
 
-    // Линия Z−10 (= предыдущей) → поверхность z = −10, a1 = 90 Computed.
-    Element surface;
-    surface.kind = ElementKind::Line;
-    surface.z = given(-10.0);
-    ASSERT_EQ(contour.append(surface), AppendResult::Ok);
+    // Линия Z−10 (= предыдущей) → прямая z = −10, угол пуст.
+    Element line;
+    line.kind = ElementKind::Line;
+    line.z = given(-10.0);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
     // Угол пуст (правило владельца); «вдоль X» — внутреннее направление.
     EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Unset);
 
-    // Фаска: конец (24, −13) — приращение −3 от известной поверхности (−10),
+    // Фаска: конец (24, −13) — приращение −3 от известной прямой (−10),
     // наклон 30° (наклон прямой). Начало фаски: пересечение прямой
     // z = −10 с прямой наклона 30° через (24, −13):
     // x = 24 − 3·tan(30°) ≈ 24 − 1.7321 = 22.2679.
@@ -607,7 +607,7 @@ TEST(Contour, CascadeChamferScenario) {
     // не считая вручную начало фаски на торце и её приход по Z.
     // Точка на торце (0,0) → подход по торцу (только a1=90, «мало данных»)
     // → фаска a2=45 (поворот от подхода) + длина 2 → выход на диаметр:
-    // a1=180 (вдоль X) + X=50 (пин-поверхность).
+    // a1=180 (вдоль X) + X=50 (пин-прямая).
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -628,7 +628,7 @@ TEST(Contour, CascadeChamferScenario) {
     Element toDiameter;
     toDiameter.kind = ElementKind::Line;
     toDiameter.line.a1 = given(180.0);  // вдоль −Z (аудит Н9: движение вдоль Z)
-    toDiameter.x = given(50.0);         // пин-поверхность x = 50
+    toDiameter.x = given(50.0);         // пин-прямая x = 50
     EXPECT_EQ(contour.append(toDiameter), AppendResult::Ok);
 
     // Хвост закрыт: подход решён — конец x = 50 − 2·cos45° ≈ 48.5858, z = 0.
@@ -641,7 +641,7 @@ TEST(Contour, CascadeChamferScenario) {
     EXPECT_NEAR(contour.block(2).z.value, -2.0 * 0.7071067811865476, 0.001);
     // Длина подхода записана как Computed.
     EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
-    // Якорь: линия вдоль X на поверхности x=50 от x=50 — «мало данных»
+    // Якорь: линия вдоль X на прямой x=50 от x=50 — «мало данных»
     // (координата избыточна), ждёт длины/конца.
     EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
     // Конец фаски — начало якоря (непрерывность, D-005).
@@ -677,10 +677,10 @@ TEST(Contour, CascadeRigidChainTwoFreeRejected) {
 }
 
 TEST(Contour, CascadeFreeRigidClosedByPin) {
-    // Хвост «свободный + жёсткий» закрывается пином-поверхностью:
+    // Хвост «свободный + жёсткий» закрывается пином-прямой:
     // свободный луч a1=90 (вдоль X из (0,0)); жёсткий поворот a2=90
     // (итого 180 — вдоль −Z) длиной 3; якорь a1=0 (вдоль Z) + X=40 —
-    // поверхность x=40 (прямая вдоль Z). Пин сдвигается жёстким блоком
+    // прямая x=40 (вдоль Z). Пин сдвигается жёстким блоком
     // на −3·d(180°) = (0,+3) — x не меняется. Пересечение луча Z=0 вдоль X
     // с прямой x=40: точка (40, 0). Конец жёсткого: (40, −3). Якорь оттуда:
     // вдоль Z, координата X избыточна (совпадает) → «мало данных».
@@ -702,7 +702,7 @@ TEST(Contour, CascadeFreeRigidClosedByPin) {
     Element anchor;
     anchor.kind = ElementKind::Line;
     anchor.line.a1 = given(0.0);  // вдоль Z
-    anchor.x = given(40.0);       // поверхность x = 40
+    anchor.x = given(40.0);       // прямая x = 40
     EXPECT_EQ(contour.append(anchor), AppendResult::Ok);
     EXPECT_EQ(contour.size(), 4u);
 
@@ -712,7 +712,7 @@ TEST(Contour, CascadeFreeRigidClosedByPin) {
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(2).x.value, 40.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -3.0, 0.001);
-    // Якорь: вдоль Z на поверхности x=40 — координата избыточна → «мало данных».
+    // Якорь: вдоль Z на прямой x=40 — координата избыточна → «мало данных».
     EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
     // Непрерывность: конец жёсткого — начало якоря.
     EXPECT_NEAR(contour.startOf(3).x, 40.0, 0.001);
@@ -1057,7 +1057,7 @@ TEST(Contour, ArcAnchorNotSupportedInCascade) {
 TEST(Contour, ParallelPinToFreeRayUnresolved) {
     // Аудит 2026-11-22, Н4: пин параллелен лучу свободного блока — решения
     // нет. Хвост [свободная a1=90, жёсткая a2=90 L=3]; якорь a1=90 (вдоль X)
-    // + Z=−5: пин-поверхность z=−5 сдвигается жёстким блоком (вдоль −Z:
+    // + Z=−5: пин-прямая z=−5 сдвигается жёстким блоком (вдоль −Z:
     // −3·cos180° = +3) в z=−2 и параллелен лучу свободного блока (z=0) →
     // det≈0 → UnresolvedPrevious, якорь не добавляется, хвост не тронут
     // (D-031, отказы).
@@ -1079,7 +1079,7 @@ TEST(Contour, ParallelPinToFreeRayUnresolved) {
     Element anchor;
     anchor.kind = ElementKind::Line;
     anchor.line.a1 = given(90.0);
-    anchor.z = given(-5.0);  // перпендикулярная поверхность z = −5
+    anchor.z = given(-5.0);  // перпендикулярная прямая z = −5
     EXPECT_EQ(contour.append(anchor), AppendResult::UnresolvedPrevious);
     EXPECT_EQ(contour.size(), 3u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
@@ -1109,7 +1109,7 @@ TEST(Contour, PinIntersectionBehindRayUnresolved) {
     Element anchor;
     anchor.kind = ElementKind::Line;
     anchor.line.a1 = given(0.0);
-    anchor.x = given(-5.0);  // поверхность x = −5 — позади начала луча
+    anchor.x = given(-5.0);  // прямая x = −5 — позади начала луча
     EXPECT_EQ(contour.append(anchor), AppendResult::UnresolvedPrevious);
     EXPECT_EQ(contour.size(), 3u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);

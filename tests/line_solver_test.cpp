@@ -113,7 +113,7 @@ TEST(Line, NegativeLengthWithAngleIsContradiction) {
 TEST(Line, AxisAngleWithForeignXIsContradiction) {
     // Аудит 2026-11-22, S12 (Н3): a1=0 (вдоль Z) + заданный X=5 при
     // start.x=0 — координата не совпадает с началом → противоречие
-    // (D-031: якорь-поверхность «угол вдоль оси + перпендикулярная
+    // (D-031: якорь-прямая «угол вдоль оси + перпендикулярная
     // координата»).
     Element block;
     block.kind = ElementKind::Line;

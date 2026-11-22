@@ -60,12 +60,12 @@ Carrier carrierOfPrevious(const Element &block, Point start, double previousAngl
     Carrier carrier;
     if (block.kind == ElementKind::Line) {
         // Правило владельца (D-032): линия с одной координатой, без углов
-        // и длины — прямая-носитель поверхности. Поверхность x = const —
-        // прямая вдоль Z; поверхность z = const — прямая вдоль X.
-        const bool oneCoordSurface = (block.x.hasValue() != block.z.hasValue()) &&
-                                     !block.line.a1.hasValue() && !block.line.a2.hasValue() &&
-                                     !block.line.length.hasValue();
-        if (oneCoordSurface) {
+        // и длины — прямая-носитель. Прямая x = const — вдоль Z;
+        // прямая z = const — вдоль X.
+        const bool oneCoordLine = (block.x.hasValue() != block.z.hasValue()) &&
+                                  !block.line.a1.hasValue() && !block.line.a2.hasValue() &&
+                                  !block.line.length.hasValue();
+        if (oneCoordLine) {
             carrier.kind = Carrier::Kind::Line;
             if (block.x.hasValue()) {
                 carrier.origin = Point{block.x.value, 0.0};
@@ -207,8 +207,8 @@ struct AnchorPin {
 //  - линия «явный конец + направление» → ОБРАТНЫЙ ЛУЧ из конца назад
 //    (angle + π, справочник §6.4 H2/H3) — соединение лежит на этом луче,
 //    якорь получает ненулевую длину от соединения до конца;
-//  - линия «осевое направление + перпендикулярная координата» → прямая-
-//    поверхность (x = const или z = const);
+//  - линия «осевое направление + перпендикулярная координата» → прямая
+//    (x = const или z = const);
 //  - дуга с центром+радиусом → не поддерживается (позже).
 AnchorPin anchorPinOf(const Element &block, double previousAngle) {
     AnchorPin pin;
@@ -235,13 +235,13 @@ AnchorPin anchorPinOf(const Element &block, double previousAngle) {
             return pin;
         }
         if ((hasX || hasZ) && hasAngle) {
-            // Пин-поверхность — только осевое направление (D-031c): угол
+            // Пин-прямая — только осевое направление (D-031c): угол
             // кратен 90° (движение точно вдоль X или Z). О3 (аудит): неосевой
             // угол — не пин, явный отказ вместо эвристики |sin|>0.5.
             const bool axisAligned = nearlyEqual(std::abs(std::sin(angle)), 1.0) ||
                                      nearlyEqual(std::abs(std::cos(angle)), 1.0);
             if (!axisAligned) {
-                return pin;  // неосевое направление — не пин-поверхность
+                return pin;  // неосевое направление — не пин-прямая
             }
             const bool alongX = nearlyEqual(std::abs(std::sin(angle)), 1.0);
             if ((alongX && hasX) || (!alongX && hasZ)) {
@@ -249,13 +249,13 @@ AnchorPin anchorPinOf(const Element &block, double previousAngle) {
             }
             pin.kind = AnchorPin::Kind::Line;
             if (alongX) {
-                // Движение вдоль X: поверхность z = const — множество точек
-                // (x, z0), прямая вдоль X (angle = 90°).
+                // Движение вдоль X: прямая z = const — множество точек
+                // (x, z0), вдоль X (angle = 90°).
                 pin.origin = Point{0.0, block.z.value};
                 pin.angle = kPi / 2.0;
             } else {
-                // Движение вдоль Z: поверхность x = const — множество точек
-                // (x0, z), прямая вдоль Z (angle = 0).
+                // Движение вдоль Z: прямая x = const — множество точек
+                // (x0, z), вдоль Z (angle = 0).
                 pin.origin = Point{block.x.value, 0.0};
                 pin.angle = 0.0;
             }
@@ -441,7 +441,7 @@ std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor)
             connection = pinOrigin;
         }
     } else {
-        // Ограничение-прямая (пин-поверхность): параметр вдоль прямой любого
+        // Ограничение-прямая (пин-прямая): параметр вдоль прямой любого
         // знака, параметр луча — только ≥ 0. Правило Крамера для
         // A + s·uA = B + t·uB (справочник §6.1 P1–P4; смешанные
         // ограничения — §6.4, H2).
@@ -698,7 +698,7 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         if (oneCoordOnly && appended.x.hasValue()) {
             // Задан X. Предыдущая координата той же оси — start.x.
             if (nearlyEqual(appended.x.value, start.x)) {
-                // Та же координата → прямая-носитель поверхности x = const:
+                // Та же координата → прямая-носитель x = const:
                 // «мало данных» (конец не вычисляется явно — D-032.2 запрет
                 // Computed), пустые поля остаются пустыми до закрытия хвоста.
                 blocks_.push_back(appended);
