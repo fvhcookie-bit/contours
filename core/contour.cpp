@@ -611,6 +611,7 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
         previous = solved;
         states_.back().status = SolveStatus::Solved;
         states_.back().angle = angle;
+        states_.back().alternatives.clear();
         return result.end;
     }
 
@@ -750,6 +751,7 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
     }
     if (status == IntersectStatus::Two) {
         states_.back().status = SolveStatus::Multiple;
+        states_.back().alternatives = points;  // кандидаты хранятся (этап 1 плана)
         failure = AppendResult::Ambiguous;
         return std::nullopt;
     }
@@ -765,6 +767,7 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
     Element appended = block;
     SolveStatus status = SolveStatus::Underdetermined;
     double angle = 0.0;
+    std::vector<Point> solutions;  // кандидаты Multiple (этап 1 плана 2026-11-22)
     if (appended.kind == ElementKind::Point) {
         if (!appended.x.hasValue() || !appended.z.hasValue()) {
             return AppendResult::Empty;
@@ -840,6 +843,7 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         const LineContext context{start, states_.empty() ? 0.0 : states_.back().angle};
         const SolveResult result = solveLine(appended, context);
         status = result.status;
+        solutions = result.solutions;
         if (status == SolveStatus::Solved) {
             setComputedEnd(appended, result.end);
             if (!appended.line.a1.hasValue() && !appended.line.a2.hasValue()) {
@@ -866,6 +870,7 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         const ArcContext context{start};
         const SolveResult result = solveArc(appended, context);
         status = result.status;
+        solutions = result.solutions;
         if (status == SolveStatus::Solved) {
             setComputedEnd(appended, result.end);
             if (!appended.radius.hasValue()) {
@@ -884,6 +889,9 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
     state.start = start;
     state.status = status;
     state.angle = status == SolveStatus::Solved ? angle : 0.0;
+    if (status == SolveStatus::Multiple) {
+        state.alternatives = solutions;  // кандидаты хранятся (этап 1 плана)
+    }
     // Участник хвоста (D-031/D-033): «только направление» и носитель
     // (одна координата, вырожденная относительно угла — D-032.1/D-033;
     // статус Underdetermined для такой линии возможен только в
@@ -1059,6 +1067,99 @@ Point Contour::startOf(std::size_t index) const {
     // (0,0) — дефектное поведение сохранено и фиксируется зелёным тестом
     // ChamferTailContinuationStubStart.
     return states_.at(index).start.value_or(Point{0.0, 0.0});
+}
+
+std::size_t Contour::alternativeCount(std::size_t index) const {
+    if (index >= states_.size()) {
+        return 0;
+    }
+    return states_.at(index).alternatives.size();
+}
+
+Point Contour::alternative(std::size_t index, Variant which) const {
+    if (index >= states_.size()) {
+        return Point{0.0, 0.0};
+    }
+    const auto &alternatives = states_.at(index).alternatives;
+    const auto whichIndex = static_cast<std::size_t>(which);
+    if (whichIndex >= alternatives.size()) {
+        return Point{0.0, 0.0};
+    }
+    return alternatives.at(whichIndex);
+}
+
+bool Contour::resolveAlternative(std::size_t index, Variant which) {
+    if (states_.empty() || index != states_.size() - 1) {
+        return false;  // доопределяется только последний блок
+    }
+    auto &st = states_.at(index);
+    const auto whichIndex = static_cast<std::size_t>(which);
+    if (st.status != SolveStatus::Multiple || !st.start.has_value() ||
+        whichIndex >= st.alternatives.size()) {
+        return false;
+    }
+    const Point end = st.alternatives.at(whichIndex);
+    Element &b = blocks_.at(index);
+    setComputedEnd(b, end);
+    if (b.kind == ElementKind::Line) {
+        if (!b.line.length.hasValue()) {
+            b.line.length =
+                Field{std::hypot(end.x - st.start->x, end.z - st.start->z), FieldState::Computed};
+        }
+        if (!b.line.a1.hasValue() && !b.line.a2.hasValue()) {
+            b.line.a1 = Field{std::atan2(end.x - st.start->x, end.z - st.start->z) * 180.0 / kPi,
+                              FieldState::Computed};
+        }
+        st.angle = solvedLineAngle(b, *st.start, 0.0, end);
+    } else if (b.arc.i.hasValue() && b.arc.k.hasValue()) {
+        st.angle = solvedArcAngle(b, Point{b.arc.i.value, b.arc.k.value}, end);
+    }
+    st.status = SolveStatus::Solved;
+    st.alternatives.clear();
+    return true;
+}
+
+Element Contour::blockGiven(std::size_t index) const {
+    Element given = block(index);
+    const auto keepGiven = [](Field &field) {
+        if (field.state == FieldState::Computed) {
+            field = Field{};
+        }
+    };
+    keepGiven(given.x);
+    keepGiven(given.z);
+    keepGiven(given.radius);
+    keepGiven(given.line.length);
+    keepGiven(given.line.a1);
+    keepGiven(given.line.a2);
+    keepGiven(given.arc.i);
+    keepGiven(given.arc.k);
+    keepGiven(given.arc.b1);
+    keepGiven(given.arc.b2);
+    return given;
+}
+
+int turningPreferred(Point start, double previousAngle, Point first, Point second) {
+    // Знак движения по Z последнего решённого блока.
+    const double dz = std::cos(previousAngle);
+    const bool zDegenerate = nearlyEqual(std::abs(dz), 0.0);
+    const auto continuesZ = [&start, dz, zDegenerate](const Point &candidate) {
+        return zDegenerate || (candidate.z - start.z) * dz >= 0.0;
+    };
+    const bool firstContinues = continuesZ(first);
+    const bool secondContinues = continuesZ(second);
+    if (firstContinues != secondContinues) {
+        return firstContinues ? 0 : 1;  // главный критерий: монотонное Z
+    }
+    if (!firstContinues) {
+        return -1;  // главный критерий не выполняется ни для кого
+    }
+    const bool firstPositive = first.x > 0.0;
+    const bool secondPositive = second.x > 0.0;
+    if (firstPositive != secondPositive) {
+        return firstPositive ? 0 : 1;  // второе условие: X > 0
+    }
+    return -1;  // варианты равноправны
 }
 
 }  // namespace contour

@@ -70,6 +70,10 @@ int contour_output_line(ContourC *handle, int index, char *buffer, int buffer_si
 int contour_output_count_scaled(ContourC *handle, int scale_x);
 int contour_output_line_scaled(ContourC *handle, int index, int scale_x, char *buffer,
                                int buffer_size);
+CCBlock contour_block_given(ContourC *handle, int index);
+int contour_alternative_count(ContourC *handle, int index);
+CCPoint contour_alternative(ContourC *handle, int index, int which);
+int contour_resolve_alternative(ContourC *handle, int index, int which);
 void contour_clear(ContourC *handle);
 
 #ifdef __cplusplus

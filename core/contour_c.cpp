@@ -127,6 +127,41 @@ int contour_output_count(ContourC *handle) {
     return contour_output_count_scaled(handle, 1);
 }
 
+CCBlock contour_block_given(ContourC *handle, int index) {
+    if (handle == nullptr || index < 0 || index >= contour_size(handle)) {
+        return emptyBlock();
+    }
+    return toC(handle->contour.blockGiven(static_cast<std::size_t>(index)));
+}
+
+int contour_alternative_count(ContourC *handle, int index) {
+    if (handle == nullptr || index < 0) {
+        return -1;
+    }
+    return static_cast<int>(handle->contour.alternativeCount(static_cast<std::size_t>(index)));
+}
+
+CCPoint contour_alternative(ContourC *handle, int index, int which) {
+    if (handle == nullptr || index < 0 || which < 0) {
+        return emptyPoint();
+    }
+    const contour::Point point = handle->contour.alternative(
+        static_cast<std::size_t>(index),
+        static_cast<contour::Contour::Variant>(static_cast<std::size_t>(which)));
+    return CCPoint{point.x, point.z};
+}
+
+int contour_resolve_alternative(ContourC *handle, int index, int which) {
+    if (handle == nullptr || index < 0 || which < 0) {
+        return -1;
+    }
+    return handle->contour.resolveAlternative(
+               static_cast<std::size_t>(index),
+               static_cast<contour::Contour::Variant>(static_cast<std::size_t>(which)))
+               ? 0
+               : -1;
+}
+
 int contour_output_count_scaled(ContourC *handle, int scale_x) {
     if (handle == nullptr) {
         return -1;
