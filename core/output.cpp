@@ -37,7 +37,8 @@ std::vector<std::string> formatContour(const Contour &contour, double scale_x) {
 
         const std::string prefix = current.kind == ElementKind::Arc ? "R" : "P";
         std::string line = prefix + std::to_string(number) + " - X" +
-                           formatNumber(current.x.value * scale_x) + " Z" + formatNumber(current.z.value);
+                           formatNumber(current.x.value * scale_x) + " Z" +
+                           formatNumber(current.z.value);
         if (current.kind == ElementKind::Arc) {
             line += " R" + formatNumber(current.radius.value);
         }

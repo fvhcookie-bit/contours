@@ -138,7 +138,9 @@ int contour_output_line(ContourC *handle, int index, char *buffer, int buffer_si
     return contour_output_line_scaled(handle, index, 1, buffer, buffer_size);
 }
 
-int contour_output_line_scaled(ContourC *handle, int index, int scale_x, char *buffer, int buffer_size) {
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+int contour_output_line_scaled(ContourC *handle, int index, int scale_x, char *buffer,
+                               int buffer_size) {
     if (handle == nullptr || index < 0) {
         return -1;
     }

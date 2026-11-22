@@ -68,7 +68,8 @@ CCPoint contour_start(ContourC *handle, int index);
 int contour_output_count(ContourC *handle);
 int contour_output_line(ContourC *handle, int index, char *buffer, int buffer_size);
 int contour_output_count_scaled(ContourC *handle, int scale_x);
-int contour_output_line_scaled(ContourC *handle, int index, int scale_x, char *buffer, int buffer_size);
+int contour_output_line_scaled(ContourC *handle, int index, int scale_x, char *buffer,
+                               int buffer_size);
 void contour_clear(ContourC *handle);
 
 #ifdef __cplusplus
