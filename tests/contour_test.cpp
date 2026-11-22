@@ -12,6 +12,7 @@ using contour::ElementKind;
 using contour::Field;
 using contour::FieldState;
 using contour::SolveStatus;
+using Variant = Contour::Variant;
 
 namespace {
 
@@ -1323,4 +1324,144 @@ TEST(Contour, AnchorContradictionAfterTailRecalc) {
     // Н6 (исправлено в шаге 3): откат — хвост вернулся в «мало данных».
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+// --- Выбор из двух решений (этап 1 плана 2026-11-22): кандидаты хранятся
+// --- и принимаются; эвристика порядка — токарная (монотонный Z, X>0).
+
+TEST(Contour, MultipleAlternativesStoredAndResolved) {
+    // «Длина + одна координата»: линия 5 с концом на x=3 — два решения,
+    // z = ±4 (прямоугольный треугольник 3-4-5).
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.line.length = given(5.0);
+    line.x = given(3.0);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+    ASSERT_EQ(contour.alternativeCount(1), 2u);
+    EXPECT_NEAR(contour.alternative(1, Variant{0}).x, 3.0, 0.001);
+    EXPECT_NEAR(contour.alternative(1, Variant{0}).z, 4.0, 0.001);
+    EXPECT_NEAR(contour.alternative(1, Variant{1}).x, 3.0, 0.001);
+    EXPECT_NEAR(contour.alternative(1, Variant{1}).z, -4.0, 0.001);
+
+    // Выбор первого: конец (3,4); длина Given 5 остаётся; угол движения —
+    // хорда Computed (D-032.2); конец Computed.
+    EXPECT_TRUE(contour.resolveAlternative(1, Variant{0}));
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 3.0, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, 4.0, 0.001);
+    EXPECT_EQ(contour.block(1).x.state, FieldState::Given);
+    EXPECT_EQ(contour.block(1).z.state, FieldState::Computed);
+    EXPECT_EQ(contour.block(1).line.length.state, FieldState::Given);
+    EXPECT_NEAR(contour.block(1).line.a1.value, 36.8699, 0.001);  // atan2(3,4) — хорда
+    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Computed);
+    EXPECT_EQ(contour.alternativeCount(1), 0u);
+
+    // Блок уже решён — повторный выбор невозможен.
+    EXPECT_FALSE(contour.resolveAlternative(1, Variant{1}));
+}
+
+TEST(Contour, StepTwoMultipleKeepsCandidates) {
+    // Дуга >180° через носитель (ArcOver180ViaCarrier): два пересечения
+    // прямой x=18.6603 с окружностью (центр (10,0), R=10) — кандидаты
+    // (18.6603, ±5) хранятся; выбор доопределяет дугу, замыкающая линия
+    // добавляется следом.
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.arc.i = given(10.0);
+    arc.arc.k = given(0.0);
+    arc.radius = given(10.0);
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.x = given(18.6603);
+    line.z = given(0.0);
+    line.line.a1 = given(0.0);
+    EXPECT_EQ(contour.append(line), AppendResult::Ambiguous);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+    ASSERT_EQ(contour.alternativeCount(1), 2u);
+    EXPECT_NEAR(contour.alternative(1, Variant{0}).x, 18.6603, 0.001);
+    EXPECT_NEAR(contour.alternative(1, Variant{0}).z, -5.0, 0.001);
+    EXPECT_NEAR(contour.alternative(1, Variant{1}).x, 18.6603, 0.001);
+    EXPECT_NEAR(contour.alternative(1, Variant{1}).z, 5.0, 0.001);
+
+    // Выбор нижней точки (первый корень подстановки): дуга решена, линия
+    // добавляется от её конца.
+    EXPECT_TRUE(contour.resolveAlternative(1, Variant{0}));
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 18.6603, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, -5.0, 0.001);
+    EXPECT_EQ(contour.block(1).x.state, FieldState::Computed);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).x.value, 18.6603, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, 0.0, 0.001);
+    EXPECT_NEAR(contour.block(2).line.length.value, 5.0, 0.001);
+    EXPECT_EQ(contour.block(2).line.length.state, FieldState::Computed);
+}
+
+TEST(Contour, BlockGivenStripsComputed) {
+    // Чистый ввод: Computed стёрт, Given остался (D-036/D-033: Computed —
+    // кэш, не данные). Пересборка из чистых блоков воспроизводит геометрию.
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.x = given(10.0);
+    line.line.a1 = given(-45.0);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+
+    const Element given1 = contour.blockGiven(1);
+    EXPECT_EQ(given1.x.state, FieldState::Given);  // введено — осталось
+    EXPECT_NEAR(given1.x.value, 10.0, 0.001);
+    EXPECT_EQ(given1.z.state, FieldState::Unset);            // Computed — стёрт
+    EXPECT_EQ(given1.line.a1.state, FieldState::Given);      // введено — осталось
+    EXPECT_EQ(given1.line.length.state, FieldState::Unset);  // Computed — стёрт
+
+    // Пересборка из чистых вводов воспроизводит ту же геометрию.
+    Contour rebuilt;
+    ASSERT_EQ(rebuilt.append(point(0.0, 0.0)), AppendResult::Ok);
+    ASSERT_EQ(rebuilt.append(given1), AppendResult::Ok);
+    EXPECT_EQ(rebuilt.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(rebuilt.block(1).x.value, 10.0, 0.001);
+    EXPECT_NEAR(rebuilt.block(1).z.value, -10.0, 0.001);
+}
+
+TEST(Contour, TurningPreferenceMonotonicZThenPositiveX) {
+    const contour::Point start{0.0, 0.0};
+    const double pi = 3.14159265358979323846;
+
+    // Движение в −Z: предпочтительна точка, продолжающая −Z (главный
+    // критерий), даже при отрицательном X.
+    EXPECT_EQ(
+        contour::turningPreferred(start, pi, contour::Point{-2.0, -3.0}, contour::Point{5.0, 3.0}),
+        0);
+    EXPECT_EQ(
+        contour::turningPreferred(start, pi, contour::Point{5.0, 3.0}, contour::Point{-2.0, -3.0}),
+        1);
+    // Оба продолжают −Z: решает X > 0.
+    EXPECT_EQ(
+        contour::turningPreferred(start, pi, contour::Point{-2.0, -3.0}, contour::Point{5.0, -3.0}),
+        1);
+    // Главный критерий не выполняется ни для кого: не различает.
+    EXPECT_EQ(
+        contour::turningPreferred(start, pi, contour::Point{5.0, 3.0}, contour::Point{6.0, 4.0}),
+        -1);
+    // Движение чисто вдоль X: критерий Z вырожден — решает X > 0.
+    EXPECT_EQ(contour::turningPreferred(start, pi / 2.0, contour::Point{-2.0, 3.0},
+                                        contour::Point{5.0, -4.0}),
+              1);
+    EXPECT_EQ(contour::turningPreferred(start, pi / 2.0, contour::Point{2.0, 3.0},
+                                        contour::Point{3.0, 4.0}),
+              -1);
 }

@@ -55,6 +55,10 @@ TEST(ContourC, CreateDestroyAndNullSafety) {
     EXPECT_DOUBLE_EQ(contour_start(nullptr, 0).x, 0.0);
     EXPECT_EQ(contour_output_count(nullptr), -1);
     EXPECT_EQ(contour_output_line(nullptr, 0, nullptr, 0), -1);
+    EXPECT_EQ(contour_alternative_count(nullptr, 0), -1);
+    EXPECT_DOUBLE_EQ(contour_alternative(nullptr, 0, 0).x, 0.0);
+    EXPECT_EQ(contour_resolve_alternative(nullptr, 0, 0), -1);
+    EXPECT_EQ(contour_block_given(nullptr, 0).kind, CC_KIND_POINT);
     contour_clear(nullptr);
     contour_destroy(nullptr);
 
@@ -94,6 +98,37 @@ TEST(ContourC, ScaledOutputAndLegacyOutput) {
     EXPECT_STREQ(buffer, "P2 - X8.000 Z-1.000");
     EXPECT_EQ(contour_output_count(handle), 2);
     EXPECT_EQ(outputLine(handle, 1), "P2 - X4.000 Z-1.000");
+    contour_destroy(handle);
+}
+
+TEST(ContourC, AlternativeResolveAndBlockGiven) {
+    // «Длина + координата»: Multiple → кандидаты через C ABI → выбор
+    // доопределяет блок → чистый ввод (Computed стёрт, Given остался).
+    ContourC *handle = contour_create();
+    const CCBlock p0 = point(0.0, 0.0);
+    ASSERT_EQ(contour_append(handle, &p0), CC_APPEND_OK);
+
+    CCBlock line{};
+    line.kind = CC_KIND_LINE;
+    line.line.length = given(5.0);
+    line.x = given(3.0);
+    ASSERT_EQ(contour_append(handle, &line), CC_APPEND_OK);
+    EXPECT_EQ(contour_status(handle, 1), CC_STATUS_MULTIPLE);
+    EXPECT_EQ(contour_alternative_count(handle, 1), 2);
+    const CCPoint a0 = contour_alternative(handle, 1, 0);
+    EXPECT_NEAR(a0.x, 3.0, 0.001);
+    EXPECT_NEAR(a0.z, 4.0, 0.001);
+    const CCPoint a1 = contour_alternative(handle, 1, 1);
+    EXPECT_NEAR(a1.z, -4.0, 0.001);
+
+    EXPECT_EQ(contour_resolve_alternative(handle, 1, 0), 0);
+    EXPECT_EQ(contour_status(handle, 1), CC_STATUS_SOLVED);
+
+    const CCBlock given = contour_block_given(handle, 1);
+    EXPECT_EQ(given.x.state, CC_FIELD_GIVEN);            // Given остался
+    EXPECT_EQ(given.z.state, CC_FIELD_UNSET);            // Computed стёрт
+    EXPECT_EQ(given.line.length.state, CC_FIELD_GIVEN);  // Given остался
+    EXPECT_EQ(given.line.a1.state, CC_FIELD_UNSET);      // Computed стёрт
     contour_destroy(handle);
 }
 
