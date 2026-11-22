@@ -1,4 +1,5 @@
 /vendor/engineering-standard/
+/vendor/eskd/
 /build/
 app/ContoursApp/bin/
 app/ContoursApp/obj/
