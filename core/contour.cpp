@@ -699,7 +699,8 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
             // Задан X. Предыдущая координата той же оси — start.x.
             if (nearlyEqual(appended.x.value, start.x)) {
                 // Та же координата → прямая-носитель поверхности x = const:
-                // «мало данных», конец вычислит следующий блок. Угол пуст.
+                // «мало данных» (конец не вычисляется явно — D-032.2 запрет
+                // Computed), пустые поля остаются пустыми до закрытия хвоста.
                 blocks_.push_back(appended);
                 BlockState tailState;
                 tailState.start = start;
@@ -708,9 +709,12 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
                 states_.push_back(tailState);
                 return AppendResult::Ok;
             }
-            // Другая координата → осевое движение: вторая координата = старт,
-            // Given. a1 остаётся пустым; направление — внутренне.
+            // Другая координата → осевое движение: конец вычисляется явно
+            // (X задан, Z = старт) → D-032.2: все пустые ячейки Computed.
             appended.z = Field{start.z, FieldState::Given};
+            appended.line.a1 = Field{90.0, FieldState::Computed};
+            appended.line.length = Field{std::abs(appended.x.value - start.x),
+                                         FieldState::Computed};
             blocks_.push_back(appended);
             BlockState solvedState;
             solvedState.start = start;
@@ -731,6 +735,9 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
                 return AppendResult::Ok;
             }
             appended.x = Field{start.x, FieldState::Given};
+            appended.line.a1 = Field{0.0, FieldState::Computed};
+            appended.line.length = Field{std::abs(appended.z.value - start.z),
+                                         FieldState::Computed};
             blocks_.push_back(appended);
             BlockState solvedState;
             solvedState.start = start;
@@ -855,6 +862,18 @@ Point Contour::recalcTail(const TailSpan &span, const std::vector<TailItem> &tai
         setComputedEnd(tailBlock, blockEnd);
         states_.at(span.start + k).status = SolveStatus::Solved;
         states_.at(span.start + k).angle = item.angle;
+        // D-032.2: закрываемый хвост — все пустые ячейки Computed (начало
+        // определено, конец вычислен): угол движения и длина.
+        if (!tailBlock.line.a1.hasValue() && !tailBlock.line.a2.hasValue()) {
+            tailBlock.line.a1 =
+                Field{item.angle * 180.0 / kPi, FieldState::Computed};
+        }
+        if (!tailBlock.line.length.hasValue() &&
+            !(tailBlock.line.a1.hasValue() && tailBlock.line.a2.hasValue())) {
+            tailBlock.line.length =
+                Field{std::hypot(blockEnd.x - blockStart.x, blockEnd.z - blockStart.z),
+                      FieldState::Computed};
+        }
         blockStart = blockEnd;
     }
     return blockStart;  // конец последнего блока хвоста — начало якоря

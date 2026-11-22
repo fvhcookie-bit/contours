@@ -509,9 +509,12 @@ TEST(Contour, AxisLineDifferentCoordinateSolvesAtOnce) {
     EXPECT_NEAR(contour.block(1).x.value, 15.0, 0.001);
     EXPECT_NEAR(contour.block(1).z.value, -10.0, 0.001);
     EXPECT_EQ(contour.block(1).z.state, FieldState::Given);  // подставлена как ввод
-    // Углы пустые (владелец: никаких Computed-подстановок при вводе одной
-    // координаты); направление зафиксировано внутренне (для a2).
-    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Unset);
+    // D-032.2: после принятия все пустые ячейки Computed (начало определено,
+    // конец вычисляется явно): угол движения и длина.
+    EXPECT_NEAR(contour.block(1).line.a1.value, 90.0, 0.001);
+    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Computed);
+    EXPECT_NEAR(contour.block(1).line.length.value, 5.0, 0.001);
+    EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
 }
 
 // Та же координата → прямая-носитель: a1 Computed 90°, «мало данных»,
