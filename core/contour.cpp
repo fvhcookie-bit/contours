@@ -45,12 +45,13 @@ bool lineAngleOf(const Element &block, double previousAngle, double &out) {
 struct Carrier {
     enum class Kind {
         None,
-        Ray,
-        Circle,
+        Ray,     // луч: origin + s·(sin a, cos a), s ≥ 0
+        Line,    // бесконечная прямая: origin + t·(sin a, cos a), t — любой
+        Circle,  // окружность: центр origin, радиус value
     };
     Kind kind = Kind::None;
-    Point origin{};      // начало луча / центр окружности
-    double value = 0.0;  // угол луча (рад) / радиус окружности
+    Point origin{};      // начало луча / точка прямой / центр окружности
+    double value = 0.0;  // угол (рад) / радиус окружности
 };
 
 // Носитель предыдущего блока. start — его известная начальная точка,
@@ -64,11 +65,13 @@ Carrier carrierOfPrevious(const Element &block, Point start, double previousAngl
             return carrier;
         }
         if (block.x.hasValue() && block.z.hasValue()) {
-            // Явный конец P2: якорь носителя — сам P2, луч в обратную сторону
-            // (уточнение плана 2026-11-20: якорь следующего блока — его явный конец).
-            carrier.kind = Carrier::Kind::Ray;
+            // Явный конец P2 + угол: наклон ПРЯМОЙ через конец (D-032) —
+            // соединение лежит на этой прямой, t любого знака (§6.4, H2).
+            // Направление движения определится фактической хордой после
+            // решения (solvedLineAngle по хорде).
+            carrier.kind = Carrier::Kind::Line;
             carrier.origin = Point{block.x.value, block.z.value};
-            carrier.value = angle + kPi;
+            carrier.value = angle;
         } else {
             // Линия-луч из начальной точки под углом (с длиной или без).
             carrier.kind = Carrier::Kind::Ray;
@@ -93,11 +96,12 @@ Carrier carrierOfNext(const Element &block, double previousAngle) {
     if (block.kind == ElementKind::Line && block.x.hasValue() && block.z.hasValue()) {
         double angle = 0.0;
         if (!lineAngleOf(block, previousAngle, angle)) {
-            return carrier;  // без направления обратный луч не построить
+            return carrier;  // без угла прямую не построить
         }
-        carrier.kind = Carrier::Kind::Ray;
+        // Явный конец + угол: наклон прямой через конец (D-032, фикс З2).
+        carrier.kind = Carrier::Kind::Line;
         carrier.origin = Point{block.x.value, block.z.value};
-        carrier.value = angle + kPi;
+        carrier.value = angle;
     } else if (block.kind == ElementKind::Arc && block.arc.i.hasValue() && block.arc.k.hasValue() &&
                block.radius.hasValue()) {
         carrier.kind = Carrier::Kind::Circle;
@@ -529,12 +533,38 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
         failure = AppendResult::UnresolvedPrevious;
         return std::nullopt;
     }
-    // Шаг 2c: пересечение носителей (задачи 4–5).
+    // Шаг 2c: пересечение носителей (задачи 4–5). Луч × прямая / прямая ×
+    // луч (D-032): прямая — бесконечная (§6.4, H2), ограничение параметра
+    // ≥ 0 только у луча. Правило Крамера (§6.1, P1–P4).
+    const auto isRay = [](Carrier::Kind k) { return k == Carrier::Kind::Ray; };
+    const auto isLine = [](Carrier::Kind k) { return k == Carrier::Kind::Line; };
     std::vector<Point> points;
     IntersectStatus status = IntersectStatus::None;
     if (previousCarrier.kind == Carrier::Kind::Ray && nextCarrier.kind == Carrier::Kind::Ray) {
         status = intersectLineLine(previousCarrier.origin, previousCarrier.value,
                                    nextCarrier.origin, nextCarrier.value, points);
+    } else if ((isRay(previousCarrier.kind) && isLine(nextCarrier.kind)) ||
+               (isLine(previousCarrier.kind) && isRay(nextCarrier.kind))) {
+        // Ровно один луч и одна прямая.
+        const Carrier &rayC = isRay(previousCarrier.kind) ? previousCarrier : nextCarrier;
+        const Carrier &lineC = isRay(previousCarrier.kind) ? nextCarrier : previousCarrier;
+        const Point dirRay{std::sin(rayC.value), std::cos(rayC.value)};
+        const Point dirLine{std::sin(lineC.value), std::cos(lineC.value)};
+        const double det = dirRay.x * dirLine.z - dirLine.x * dirRay.z;
+        if (nearlyEqual(det, 0.0)) {
+            status = IntersectStatus::Parallel;
+        } else {
+            // A + s·uA = B + t·uB; A/B — начала луча/прямой.
+            const Point w{lineC.origin.x - rayC.origin.x, lineC.origin.z - rayC.origin.z};
+            const double sRay = (w.x * dirLine.z - dirLine.x * w.z) / det;
+            if (sRay >= -kCompareTolerance) {
+                points.push_back(Point{rayC.origin.x + sRay * dirRay.x,
+                                       rayC.origin.z + sRay * dirRay.z});
+                status = IntersectStatus::One;
+            } else {
+                status = IntersectStatus::None;
+            }
+        }
     } else if (previousCarrier.kind == Carrier::Kind::Ray &&
                nextCarrier.kind == Carrier::Kind::Circle) {
         status = intersectLineArc(previousCarrier.origin, previousCarrier.value, nextCarrier.origin,
@@ -543,8 +573,50 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
                nextCarrier.kind == Carrier::Kind::Ray) {
         status = intersectArcLine(previousCarrier.origin, previousCarrier.value, nextCarrier.origin,
                                   nextCarrier.value, points);
+    } else if ((previousCarrier.kind == Carrier::Kind::Circle &&
+                nextCarrier.kind == Carrier::Kind::Line) ||
+               (previousCarrier.kind == Carrier::Kind::Line &&
+                nextCarrier.kind == Carrier::Kind::Circle)) {
+        // Окружность × прямая (D-032): прямая бесконечна — оба корня,
+        // параметр любого знака. Подстановка §6.2 (L1–L5) без отсечения.
+        const Carrier &circleC =
+            previousCarrier.kind == Carrier::Kind::Circle ? previousCarrier : nextCarrier;
+        const Carrier &lineC =
+            previousCarrier.kind == Carrier::Kind::Circle ? nextCarrier : previousCarrier;
+        const Point dir{std::sin(lineC.value), std::cos(lineC.value)};
+        const Point offset{lineC.origin.x - circleC.origin.x,
+                           lineC.origin.z - circleC.origin.z};
+        const double b = offset.x * dir.x + offset.z * dir.z;
+        const double c = offset.x * offset.x + offset.z * offset.z -
+                         circleC.value * circleC.value;
+        const double discriminant = b * b - c;
+        const double toleranceSquared = kCompareTolerance * kCompareTolerance;
+        if (discriminant < -toleranceSquared) {
+            status = IntersectStatus::None;
+        } else {
+            const double rootDistance = std::sqrt(std::max(discriminant, 0.0));
+            const double root1 = -b - rootDistance;
+            const double root2 = -b + rootDistance;
+            const auto pushRoot = [&](double root) {
+                points.push_back(Point{lineC.origin.x + root * dir.x,
+                                       lineC.origin.z + root * dir.z});
+            };
+            pushRoot(root1);
+            pushRoot(root2);
+            if (points.size() == 2 && nearlyEqual(root1, root2)) {
+                points.resize(1);
+            }
+            if (points.empty()) {
+                status = IntersectStatus::None;
+            } else if (points.size() == 1) {
+                status = IntersectStatus::One;
+            } else {
+                status = IntersectStatus::Two;
+            }
+        }
     } else {
-        // Окружность × окружность в этой задаче не реализуется.
+        // Окружность × окружность и прямая × прямая в этой задаче
+        // не реализуются.
         failure = AppendResult::UnresolvedPrevious;
         return std::nullopt;
     }

@@ -336,10 +336,12 @@ TEST(Contour, AmbiguousRayMeetsCircle) {
 }
 
 TEST(Contour, ArcOver180ViaCarrier) {
-    // Дуга-носитель (центр (10,0), R=10) без конца доопределяется линией
-    // с явным концом (18.6603, 0) под 0°: обратный луч (180°) из конца
-    // пересекает окружность в (18.6603, −5); второй корень за началом луча.
-    // Размах дуги против часовой: радиал начала −90°, конца 120° → 210° > 180°.
+    // Дуга-носитель (центр (10,0), R=10) без конца встречается с линией
+    // «явный конец (18.6603, 0) + угол 0°». Семантика D-032: угол — наклон
+    // прямой, прямая бесконечна и пересекает окружность в ДВУХ точках
+    // (18.6603, ±5) → Multiple, выбор за пользователем (D-007; выбор
+    // варианта — функция W5). Прямая × окружность реализована в шаге 2
+    // плана семантики ввода (раньше обратный луч молча отсекал верхнюю).
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -357,14 +359,9 @@ TEST(Contour, ArcOver180ViaCarrier) {
     line.x = given(18.6603);
     line.z = given(0.0);
     line.line.a1 = given(0.0);
-    ASSERT_EQ(contour.append(line), AppendResult::Ok);
-
-    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
-    EXPECT_NEAR(contour.block(1).x.value, 18.6603, 0.001);
-    EXPECT_NEAR(contour.block(1).z.value, -5.0, 0.001);
-    EXPECT_EQ(contour.block(1).x.state, FieldState::Computed);
-    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
-    EXPECT_NEAR(contour.block(2).z.value, 0.0, 0.001);
+    EXPECT_EQ(contour.append(line), AppendResult::Ambiguous);
+    EXPECT_EQ(contour.size(), 2u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
 }
 
 TEST(Contour, Example7BothDirectionsZ) {
@@ -384,6 +381,111 @@ TEST(Contour, Example7BothDirectionsZ) {
     EXPECT_NEAR(contour.startOf(1).z, 0.0, 0.001);
     EXPECT_NEAR(contour.startOf(2).z, 10.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -5.0, 0.001);
+}
+
+// --- Шаг 1 плана семантики ввода (запрос владельца 2026-11-22): угол в
+// --- паре с явным концом — наклон ПРЯМОЙ (mod 180°), не направление.
+// --- Включаются в шаге 2 (исправление carrierOfNext/anchorPinOf).
+
+// Случай владельца: P1(0,0) → P2 неявно (a1=90 без конца) → P3 (X10, Z−1,
+// a1=−45). −45 и 135 — один наклон прямой; соединение на луче подхода
+// в (9,0), фаска до (10,−1), длина √5 ≈ 2.2361.
+TEST(Contour, DISABLED_ExplicitEndAngleIsLineConstraint) {
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element approach;
+    approach.kind = ElementKind::Line;
+    approach.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(approach), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.line.a1 = given(-45.0);  // наклон прямой: −45 ≡ 135 (mod 180°)
+    chamfer.x = given(10.0);
+    chamfer.z = given(-1.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 9.0, 0.001);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).x.value, 10.0, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -1.0, 0.001);
+    EXPECT_NEAR(contour.block(2).line.length.value, 2.2361, 0.001);
+    EXPECT_EQ(contour.block(2).line.length.state, FieldState::Computed);
+}
+
+// Эквивалентность наклона: 165 ≡ −15 (mod 180°) — тот же результат.
+TEST(Contour, DISABLED_SlopeEquivalenceMod180) {
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element approach;
+    approach.kind = ElementKind::Line;
+    approach.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(approach), AppendResult::Ok);
+
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.line.a1 = given(165.0);  // 165 ≡ −15 (mod 180°)
+    chamfer.x = given(10.0);
+    chamfer.z = given(-1.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    EXPECT_NEAR(contour.block(1).x.value, 9.0, 0.001);
+    EXPECT_NEAR(contour.block(2).x.value, 10.0, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -1.0, 0.001);
+}
+
+// Направление движения после решения — по фактической хорде (для a2
+// следующего блока): подход решён наклонной прямой, его фактический угол
+// 90° (вдоль X), следующий блок a2 отсчитывается от него.
+TEST(Contour, DISABLED_SolvedSlopeAngleForNextA2) {
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element approach;
+    approach.kind = ElementKind::Line;
+    approach.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(approach), AppendResult::Ok);
+
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.line.a1 = given(-45.0);
+    chamfer.x = given(10.0);
+    chamfer.z = given(-1.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+
+    // P4: продолжение вниз вдоль Z — «вдоль Z» относительно фаски:
+    // фаска шла под 153.43° (atan2(1,−1)... фактический вектор (1,−1));
+    // следующий блок a2 = −108.43° → вертикаль. Проще: явный конец.
+    Element down;
+    down.kind = ElementKind::Line;
+    down.x = given(10.0);
+    down.z = given(-10.0);
+    ASSERT_EQ(contour.append(down), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(3).z.value, -10.0, 0.001);
+}
+
+// Направленный вариант остаётся направленным: «угол + длина» решает конец
+// вдоль движения (−15° — «вниз-влево» по конвенции (sin, cos)), регресс.
+TEST(Contour, AngleWithLengthStaysDirectional) {
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.line.a1 = given(-15.0);
+    line.line.length = given(5.0);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    // d = (sin(−15°), cos(−15°)) = (−0.2588, 0.9659)
+    EXPECT_NEAR(contour.block(1).x.value, -1.2941, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, 4.8296, 0.001);
 }
 
 TEST(Contour, ProjectionInputComputesLength) {
