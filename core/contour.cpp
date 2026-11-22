@@ -219,7 +219,6 @@ AnchorPin anchorPinOf(const Element &block, double previousAngle) {
     AnchorPin pin;
     // Блок-точка: соединение обязано совпасть с точкой (S7).
     if (block.kind == ElementKind::Point && block.x.hasValue() && block.z.hasValue()) {
-        AnchorPin pin;
         pin.kind = AnchorPin::Kind::Point;
         pin.origin = Point{block.x.value, block.z.value};
         return pin;
