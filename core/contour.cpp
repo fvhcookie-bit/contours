@@ -138,46 +138,38 @@ void setComputedEnd(Element &block, Point end) {
     }
 }
 
-// --- Каскад хвоста (D-031). ---
+// --- Предикаты блоков: один источник правды (аудит 2026-11-22, раздел 10). ---
+// Раньше «линия только с углом» и «длина без угла» были описаны дважды с
+// чуть разными условиями — в пополнении хвоста и в доопределении одного
+// шага. Теперь условия записаны один раз; различия предикатов — в именах
+// и комментариях здесь.
 
-// Участник хвоста: линия с направлением, без явного конца; длина известна
-// («жёсткий», соединение = соединение ± L·d) или неизвестна («свободный»,
-// +1 степень свободы). Иные блоки хвостом не являются.
-enum class TailRole {
-    Free,   // только направление (+1 свобода)
-    Rigid,  // направление + длина (связывает соседние соединения)
-};
+// «Направленная линия без конца»: ровно один угол (a1 или a2; оба сразу
+// запрещает D-024) и нет явного конца. Длина допустима — при пополнении
+// хвоста такой блок становится его «жёстким» участником (D-031).
+bool lineIsDirectedNoEnd(const Element &block) {
+    return block.kind == ElementKind::Line && !block.x.hasValue() && !block.z.hasValue() &&
+           (block.line.a1.hasValue() != block.line.a2.hasValue());
+}
 
-struct TailItem {
-    TailRole role;
-    double angle;   // рад, абсолютный угол линии
-    double length;  // для Rigid
-};
+// «Только направление»: направленная линия без конца И без длины —
+// «свободный» участник хвоста (+1 свобода) и вторая половина пары
+// примера 5 (examples.md).
+bool lineIsAngleOnly(const Element &block) {
+    return lineIsDirectedNoEnd(block) && !block.line.length.hasValue();
+}
 
-// Участник хвоста с известным абсолютным углом? Хвост собирается от решённого
-// блока вперёд, поэтому previousAngle для каждого элемента уже накоплен.
-std::optional<TailItem> tailItemOf(const Element &block, double previousAngle) {
-    if (block.kind != ElementKind::Line) {
-        return std::nullopt;
-    }
-    double angle = 0.0;
-    if (!lineAngleOf(block, previousAngle, angle)) {
-        return std::nullopt;
-    }
-    if (block.x.hasValue() || block.z.hasValue()) {
-        return std::nullopt;  // явный конец — не участник хвоста (якорь или чужой блок)
-    }
-    if (block.line.length.hasValue()) {
-        if (block.line.length.value <= 0.0) {
-            return std::nullopt;  // бессмысленная длина — не хвост
-        }
-        return TailItem{TailRole::Rigid, angle, block.line.length.value};
-    }
-    return TailItem{TailRole::Free, angle, 0.0};
+// «Длина без угла»: линия задана только длиной — ни угла, ни конца.
+// Первая половина пары примера 5: доопределяется углом следующего блока
+// (механика SinuTrain).
+bool lineIsLengthOnly(const Element &block) {
+    return block.kind == ElementKind::Line && block.line.length.hasValue() &&
+           !block.line.a1.hasValue() && !block.line.a2.hasValue() && !block.x.hasValue() &&
+           !block.z.hasValue();
 }
 
 // Ограничение якоря: прямая, на которой лежит точка соединения последнего
-// блока хвоста (справочник §6.1 — носители).
+// блока хвоста (справочник §6.1 и §6.4 — носители).
 struct AnchorPin {
     enum class Kind {
         None,
@@ -227,378 +219,283 @@ AnchorPin anchorPinOf(const Element &block, double previousAngle) {
             return pin;
         }
         // Явный конец без направления и пин без осевого направления — не якорь.
-        (void)hasAngle;
     }
     return pin;
 }
 
 }  // namespace
 
+// --- Диспетчер добавления блока ---
+
 AppendResult Contour::append(const Element &block) {
     // Шаг 0: пустой контур — первый блок обязан быть точкой с координатами.
     if (blocks_.empty()) {
-        if (block.kind != ElementKind::Point || !block.x.hasValue() || !block.z.hasValue()) {
-            return AppendResult::Empty;
-        }
-        blocks_.push_back(block);
-        starts_.push_back(Point{block.x.value, block.z.value});
-        statuses_.push_back(SolveStatus::Solved);
-        angles_.push_back(0.0);  // у точки направления нет
-        return AppendResult::Ok;
+        return appendFirstPoint(block);
     }
 
-    Point start{};  // начальная точка нового блока (заполняется ниже)
-
-    // Пополнение хвоста (D-031): предыдущий недоопределён, новый блок —
-    // направленная линия без явного конца (с длиной или без). Он лёг бы в
-    // хвост — добавляем со статусом «мало данных»; начало хвостовых блоков
-    // «висит» до закрытия хвоста. Пример 5 (длина-без-угла + угол-без-длины)
-    // сюда не попадает: у участников хвоста угол уже задан.
-    if (statuses_.back() != SolveStatus::Solved) {
-        // Пример 5: предыдущий — «длина без угла», новый — «угол без длины»:
-        // особая ветка шага 2 ниже решает пару целиком; в хвост не добавляем.
-        const Element &prev = blocks_.back();
-        const bool prevIsLengthOnly = prev.kind == ElementKind::Line &&
-                                      prev.line.length.hasValue() && !prev.line.a1.hasValue() &&
-                                      !prev.line.a2.hasValue() && !prev.x.hasValue() &&
-                                      !prev.z.hasValue();
-        const bool nextIsAngleOnly = block.kind == ElementKind::Line &&
-                                     block.line.a1.hasValue() != block.line.a2.hasValue() &&
-                                     !block.line.length.hasValue();
-        const bool example5Pair = prevIsLengthOnly && nextIsAngleOnly;
-        const bool isTailMember =
-            block.kind == ElementKind::Line && !block.x.hasValue() && !block.z.hasValue() &&
-            (block.line.a1.hasValue() != block.line.a2.hasValue()) && !example5Pair;
-        if (isTailMember) {
-            blocks_.push_back(block);
-            starts_.push_back(Point{0.0, 0.0});  // начало хвостового блока неизвестно
-            statuses_.push_back(SolveStatus::Underdetermined);
-            angles_.push_back(0.0);  // угол посчитается при закрытии хвоста
+    if (states_.back().status != SolveStatus::Solved) {
+        // Пополнение хвоста (D-031): направленная линия без конца ложится
+        // в хвост со статусом «мало данных» и неизвестным началом.
+        if (appendTailMember(block)) {
             return AppendResult::Ok;
         }
+        // Каскад закрытия хвоста (D-031): хвост структурный (2+ участников) —
+        // пробуем закрыть его якорем. Хвост из одного блока и особые случаи
+        // обслуживает доопределение одного шага ниже.
+        const std::optional<AppendResult> closed = tryCloseTailByAnchor(block);
+        if (closed.has_value()) {
+            return closed.value();
+        }
     }
 
-    // Каскад хвоста (D-031): если предыдущий блок недоопределён и хвост
-    // структурный (2+ направленных линий), пробуем закрыть его якорем.
-    // Предварительная проверка: хвост структурный и в нём >= 2 участников
-    // (хвост из одного блока и особые случаи обслуживает шаг 2 ниже).
-    const auto tailIsClosable = [this]() {
-        double runAngle = 0.0;
-        std::size_t tailStart = blocks_.size();
-        for (std::size_t step = blocks_.size(); step-- > 0;) {
-            if (statuses_.at(step) == SolveStatus::Solved) {
-                tailStart = step + 1;
-                runAngle = angles_.at(step);
-                break;
-            }
-            if (step == 0) {
-                tailStart = 0;
-                runAngle = 0.0;
-            }
-        }
-        if (blocks_.size() - tailStart < 2) {
-            return false;
-        }
-        int members = 0;
-        for (std::size_t i = tailStart; i < blocks_.size(); ++i) {
-            const std::optional<TailItem> item = tailItemOf(blocks_.at(i), runAngle);
-            if (!item.has_value()) {
-                return false;
-            }
-            runAngle = item.value().angle;
-            ++members;
-        }
-        return members >= 2;
-    };
-    const bool cascadeApplicable = statuses_.back() != SolveStatus::Solved && tailIsClosable();
-    if (cascadeApplicable) {
-        // Сборка хвоста: прямой проход от последнего решённого блока.
-        std::size_t tailStart = blocks_.size();
-        double runAngle = 0.0;
-        for (std::size_t step = blocks_.size(); step-- > 0;) {
-            if (statuses_.at(step) == SolveStatus::Solved) {
-                tailStart = step + 1;
-                runAngle = angles_.at(step);
-                break;
-            }
-            if (step == 0) {
-                tailStart = 0;
-                runAngle = 0.0;
-            }
-        }
-        std::vector<TailItem> tail;
-        for (std::size_t i = tailStart; i < blocks_.size(); ++i) {
-            const std::optional<TailItem> item = tailItemOf(blocks_.at(i), runAngle);
-            if (!item.has_value()) {
-                return AppendResult::UnresolvedPrevious;  // не должен случиться: проверено выше
-            }
-            tail.push_back(item.value());
-            runAngle = item.value().angle;
-        }
-
-        // Правило закрытия: ровно один свободный блок в хвосте.
-        std::size_t freeCount = 0;
-        for (const TailItem &item : tail) {
-            if (item.role == TailRole::Free) {
-                ++freeCount;
-            }
-        }
-        if (freeCount != 1) {
-            return AppendResult::TailUnresolved;
-        }
-
-        // Ограничение якоря (в системе последнего блока хвоста).
-        const AnchorPin pin = anchorPinOf(block, tail.back().angle);
-        if (pin.kind == AnchorPin::Kind::None) {
-            return AppendResult::TailUnresolved;
-        }
-
-        // Обратная прогонка: ограничение протаскивается к началу хвоста через
-        // жёсткие блоки (сдвиг прямой на −L·d). Свободный блок ровно один —
-        // его луч и ограничение встречаются в точке соединения.
-        Point pinOrigin = pin.origin;
-        const double pinAngle = pin.angle;
-        const bool pinIsPoint = pin.kind == AnchorPin::Kind::Point;
-        for (std::size_t k = tail.size(); k-- > 1;) {
-            const TailItem &item = tail.at(k);
-            if (item.role != TailRole::Rigid) {
-                continue;
-            }
-            // Сдвиг точки/прямой в начало жёсткого блока: c' = c − L·d.
-            pinOrigin = Point{pinOrigin.x - item.length * std::sin(item.angle),
-                              pinOrigin.z - item.length * std::cos(item.angle)};
-            (void)pinAngle;
-        }
-
-        // Первое пересечение: луч свободного блока × ограничение.
-        const TailItem &first = tail.front();
-        const Point firstStart = starts_.at(tailStart);
-        const double previousAngle = tailStart > 0 ? angles_.at(tailStart - 1) : 0.0;
-        (void)previousAngle;
-        std::vector<Point> points;
-        IntersectStatus status = IntersectStatus::None;
-        if (pinIsPoint) {
-            // Точка: лежит ли она на луче свободного блока (параметр ≥ 0)?
-            const double dx = pinOrigin.x - firstStart.x;
-            const double dz = pinOrigin.z - firstStart.z;
-            const double cross = dx * std::cos(first.angle) - dz * std::sin(first.angle);
-            const double along = dx * std::sin(first.angle) + dz * std::cos(first.angle);
-            if (!nearlyEqual(cross, 0.0) || along < -kCompareTolerance) {
-                return AppendResult::UnresolvedPrevious;
-            }
-            points.push_back(pinOrigin);
-            status = IntersectStatus::One;
-        } else {
-            // Пин-поверхность — бесконечная прямая (не луч): параметр вдоль
-            // неё любого знака, ограничение только на луче свободного блока.
-            // Правило Крамера для A + s·uA = B + t·uB (справочник §6.1).
-            const Point dirA{std::sin(first.angle), std::cos(first.angle)};
-            const Point dirB{std::sin(pinAngle), std::cos(pinAngle)};
-            const double det = dirA.x * dirB.z - dirB.x * dirA.z;
-            if (nearlyEqual(det, 0.0)) {
-                return AppendResult::UnresolvedPrevious;  // луч параллелен поверхности
-            }
-            const Point w{pinOrigin.x - firstStart.x, pinOrigin.z - firstStart.z};
-            const double s = (w.x * dirB.z - dirB.x * w.z) / det;
-            if (s < -kCompareTolerance) {
-                return AppendResult::UnresolvedPrevious;  // пересечение позади луча
-            }
-            points.push_back(Point{firstStart.x + s * dirA.x, firstStart.z + s * dirA.z});
-            status = IntersectStatus::One;
-        }
-
-        if (status == IntersectStatus::Two) {
-            statuses_.at(tailStart) = SolveStatus::Multiple;
-            return AppendResult::Ambiguous;
-        }
-        if (status != IntersectStatus::One || points.size() != 1) {
-            return AppendResult::UnresolvedPrevious;
-        }
-        Point connection = points.front();
-
-        // Прямой пересчёт хвоста: соединение блока k = конец блока k−1.
-        // Первый блок хвоста начинается в starts_.at(tailStart) (конец
-        // последнего решённого); старты висящих блоков заполняются по мере
-        // прохода. connection при входе — точка соединения первого блока
-        // (результат пересечения луча свободного блока... точнее, его конца).
-        Point blockStart = firstStart;
-        for (std::size_t k = 0; k < tail.size(); ++k) {
-            const TailItem &item = tail.at(k);
-            Element &tailBlock = blocks_.at(tailStart + k);
-            // Конец блока k: для свободного — его соединение (connection на
-            // первой итерации; далее — сдвинутая точка), для жёсткого —
-            // старт + L·d.
-            Point blockEnd;
-            if (item.role == TailRole::Free) {
-                blockEnd = connection;
-                const double length =
-                    std::hypot(blockEnd.x - blockStart.x, blockEnd.z - blockStart.z);
-                tailBlock.line.length = Field{length, FieldState::Computed};
-            } else {
-                blockEnd = Point{blockStart.x + item.length * std::sin(item.angle),
-                                 blockStart.z + item.length * std::cos(item.angle)};
-                connection = blockEnd;
-            }
-            starts_.at(tailStart + k) = blockStart;
-            setComputedEnd(tailBlock, blockEnd);
-            statuses_.at(tailStart + k) = SolveStatus::Solved;
-            angles_.at(tailStart + k) = item.angle;
-            if (k + 1 < tail.size()) {
-                blockStart = blockEnd;
-                // Соединение следующего блока: для свободного — пересечение
-                // уже дало точку его конца... но connection актуален только
-                // для первого блока. Для последующих Free соединение = конец
-                // предыдущего (жёсткая связь), поэтому:
-                connection = blockEnd;
-            }
-        }
-        start = connection;
-        // Последний блок хвоста: если он свободный, его конец — connection
-        // был установлен через пересечение только для первого свободного
-        // блока; правило «ровно один свободный» гарантирует, что свободный
-        // блок — первый, и connection уже корректен на каждой итерации
-        // (для Rigid конец считается от старта).
-        // Якорь решается ниже обычным порядком от start (его носитель больше
-        // не нужен: пин был ограничением, а решение — изолированное).
-
-        // Шаг 4 (якорь) выполняется общим кодом ниже — переход к нему.
-        Element appended = block;
-        SolveStatus anchorStatus = SolveStatus::Underdetermined;
-        double anchorAngle = 0.0;
-        if (appended.kind == ElementKind::Line) {
-            const LineContext context{start, angles_.at(blocks_.size() - 1)};
-            const SolveResult result = solveLine(appended, context);
-            anchorStatus = result.status;
-            if (anchorStatus == SolveStatus::Solved) {
-                setComputedEnd(appended, result.end);
-                anchorAngle = solvedLineAngle(appended, start, context.previousAngle, result.end);
-            }
-        } else {
-            // Дуга-якорь с центром+радиусом не поддержана в каскаде (D-031);
-            // точка-якорь обрабатывается общей ветвью ниже — здесь только
-            // линии с пином/концом, но конец уже дал start, поэтому дуга и
-            // точка попадают сюда только с неполными данными.
-            const ArcContext context{start};
-            const SolveResult result = solveArc(appended, context);
-            anchorStatus = result.status;
-            if (anchorStatus == SolveStatus::Solved) {
-                setComputedEnd(appended, result.end);
-                if (!appended.radius.hasValue()) {
-                    appended.radius.value = result.radius;
-                    appended.radius.state = FieldState::Computed;
-                }
-                anchorAngle = solvedArcAngle(appended, result.center, result.end);
-            }
-        }
-        if (anchorStatus == SolveStatus::Contradiction) {
-            // Хвост уже пересчитан; откат не нужен: состояние консистентно
-            // (хвост решён корректно), но якорь противоречив — не добавляем.
-            return AppendResult::Contradiction;
-        }
-        blocks_.push_back(appended);
-        starts_.push_back(start);
-        statuses_.push_back(anchorStatus);
-        angles_.push_back(anchorStatus == SolveStatus::Solved ? anchorAngle : 0.0);
-        return AppendResult::Ok;
-    }
-
-    if (statuses_.back() == SolveStatus::Solved) {
-        // Шаг 1: предыдущий решён — начало нового блока есть.
-        start = Point{blocks_.back().x.value, blocks_.back().z.value};
+    // Начало нового блока: от решённого предыдущего (шаг 1) или
+    // доопределением предыдущего новым (шаг 2).
+    Point start;
+    if (states_.back().status == SolveStatus::Solved) {
+        start = solvedEndOf(blocks_.size() - 1);
     } else {
-        // Шаг 2: доопределение предыдущего блока. Все вектора синхронны
-        // по длине, поэтому работаем с последним элементом через back().
-        Element &previous = blocks_.back();
-        const Point previousStart = starts_.back();
-        const std::size_t last = blocks_.size() - 1;
-        const double previousAngle =
-            last > 0 ? angles_.at(last - 1) : 0.0;  // угол элемента перед доопределяемым
+        AppendResult failure = AppendResult::Ok;
+        const std::optional<Point> connection = resolvePreviousByNew(block, failure);
+        if (!connection.has_value()) {
+            return failure;  // Ambiguous или UnresolvedPrevious — блок не добавлен
+        }
+        start = connection.value();
+    }
 
-        // Ветка примера 5 (examples.md): предыдущая линия задана только длиной,
-        // новый блок — только углом. Угол следующего шага доопределяет линию
-        // (механика SinuTrain: «решается углом следующего блока»).
-        const bool previousIsLengthOnlyLine =
-            previous.kind == ElementKind::Line && previous.line.length.hasValue() &&
-            !previous.line.a1.hasValue() && !previous.line.a2.hasValue() &&
-            !previous.x.hasValue() && !previous.z.hasValue();
-        const bool nextIsAngleOnlyLine = block.kind == ElementKind::Line &&
-                                         block.line.a1.hasValue() != block.line.a2.hasValue() &&
-                                         !block.line.length.hasValue() && !block.x.hasValue() &&
-                                         !block.z.hasValue();
-        if (previousIsLengthOnlyLine && nextIsAngleOnlyLine) {
-            Element solved = previous;
-            if (block.line.a1.hasValue()) {
-                solved.line.a1 = block.line.a1;
-            } else {
-                solved.line.a2 = block.line.a2;
-            }
-            const LineContext context{previousStart, previousAngle};
-            const SolveResult result = solveLine(solved, context);
-            if (result.status != SolveStatus::Solved) {
-                return AppendResult::UnresolvedPrevious;
-            }
-            setComputedEnd(solved, result.end);
-            double angle = 0.0;
-            lineAngleOf(solved, previousAngle, angle);
-            previous = solved;
-            statuses_.back() = SolveStatus::Solved;
-            angles_.back() = angle;
-            start = result.end;
-        } else {
-            // Шаг 2a: носитель предыдущего блока.
-            const Carrier previousCarrier =
-                carrierOfPrevious(previous, previousStart, previousAngle);
-            if (previousCarrier.kind == Carrier::Kind::None) {
-                return AppendResult::UnresolvedPrevious;
-            }
-            // Шаг 2b: носитель нового блока (нужен явный конец или дуга-окружность).
-            const Carrier nextCarrier = carrierOfNext(block, previousAngle);
-            if (nextCarrier.kind == Carrier::Kind::None) {
-                return AppendResult::UnresolvedPrevious;
-            }
-            // Шаг 2c: пересечение носителей (задачи 4–5).
-            std::vector<Point> points;
-            IntersectStatus status = IntersectStatus::None;
-            if (previousCarrier.kind == Carrier::Kind::Ray &&
-                nextCarrier.kind == Carrier::Kind::Ray) {
-                status = intersectLineLine(previousCarrier.origin, previousCarrier.value,
-                                           nextCarrier.origin, nextCarrier.value, points);
-            } else if (previousCarrier.kind == Carrier::Kind::Ray &&
-                       nextCarrier.kind == Carrier::Kind::Circle) {
-                status = intersectLineArc(previousCarrier.origin, previousCarrier.value,
-                                          nextCarrier.origin, nextCarrier.value, points);
-            } else if (previousCarrier.kind == Carrier::Kind::Circle &&
-                       nextCarrier.kind == Carrier::Kind::Ray) {
-                status = intersectArcLine(previousCarrier.origin, previousCarrier.value,
-                                          nextCarrier.origin, nextCarrier.value, points);
-            } else {
-                // Окружность × окружность в этой задаче не реализуется.
-                return AppendResult::UnresolvedPrevious;
-            }
-            // Шаг 2d: исход пересечения.
-            if (status == IntersectStatus::One && points.size() == 1) {
-                const Point connection = points.front();
-                setComputedEnd(previous, connection);
-                double angle = 0.0;
-                if (previous.kind == ElementKind::Line) {
-                    angle = solvedLineAngle(previous, previousStart, previousAngle, connection);
-                } else {
-                    angle = solvedArcAngle(previous, previousCarrier.origin, connection);
-                }
-                statuses_.back() = SolveStatus::Solved;
-                angles_.back() = angle;
-                start = connection;
-            } else if (status == IntersectStatus::Two) {
-                statuses_.back() = SolveStatus::Multiple;
-                return AppendResult::Ambiguous;
-            } else {
-                // None или Parallel — пересечение вне лучей или носители параллельны.
-                return AppendResult::UnresolvedPrevious;
+    // Шаг 4: изолированное решение нового блока от найденного начала.
+    return appendSolvedFrom(start, block);
+}
+
+// Шаг 0: первый блок контура — точка с координатами (D-005: начало цепочки
+// задаётся отдельно). Точка решена сразу, направления у неё нет.
+AppendResult Contour::appendFirstPoint(const Element &block) {
+    if (block.kind != ElementKind::Point || !block.x.hasValue() || !block.z.hasValue()) {
+        return AppendResult::Empty;
+    }
+    blocks_.push_back(block);
+    BlockState state;
+    state.start = Point{block.x.value, block.z.value};
+    state.status = SolveStatus::Solved;
+    states_.push_back(state);
+    return AppendResult::Ok;
+}
+
+// Пополнение хвоста (D-031). Пара примера 5 (длина-без-угла + угол-без-длины)
+// сюда не попадает: её целиком решает доопределение одного шага
+// (resolvePreviousByNew), в хвост угол-без-длины не добавляется.
+bool Contour::appendTailMember(const Element &block) {
+    const bool example5Pair = lineIsLengthOnly(blocks_.back()) && lineIsAngleOnly(block);
+    if (!lineIsDirectedNoEnd(block) || example5Pair) {
+        return false;
+    }
+    blocks_.push_back(block);
+    // Начало неизвестно (start = nullopt), угол посчитается при закрытии
+    // хвоста; статус — «мало данных».
+    states_.push_back(BlockState{});
+    return true;
+}
+
+// Каскад закрытия хвоста якорем (D-031): в хвосте ровно один свободный
+// блок; ограничение якоря проталкивается назад через жёсткие блоки и
+// пересекается с лучом свободного, затем хвост пересчитывается прямо, а
+// якорь решается от конца хвоста обычным порядком.
+std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor) {
+    const TailSpan span = tailSpanOf();
+    if (blocks_.size() - span.start < 2) {
+        return std::nullopt;  // хвост короче двух блоков — каскад не применим
+    }
+    const std::optional<std::vector<TailItem>> assembled = assembleTail(span);
+    if (!assembled.has_value()) {
+        // В хвосте не-участник — хвост неструктурный, каскад не применим
+        // (известный дефект З1 аудита: общий путь продолжит работу от
+        // заглушки; отказ на этом месте — шаг 3 плана фиксов).
+        return std::nullopt;
+    }
+    const std::vector<TailItem> &tail = assembled.value();
+
+    // Правило закрытия: ровно один свободный блок в хвосте.
+    std::size_t freeCount = 0;
+    for (const TailItem &item : tail) {
+        if (item.role == TailRole::Free) {
+            ++freeCount;
+        }
+    }
+    if (freeCount != 1) {
+        return AppendResult::TailUnresolved;
+    }
+
+    // Ограничение якоря (в системе последнего блока хвоста).
+    const AnchorPin pin = anchorPinOf(anchor, tail.back().angle);
+    if (pin.kind == AnchorPin::Kind::None) {
+        return AppendResult::TailUnresolved;
+    }
+
+    // Обратная прогонка: ограничение протаскивается к началу хвоста через
+    // жёсткие блоки — сдвиг на −L·d (справочник §6.4, H1). Свободный блок
+    // один и он первый, поэтому сдвигаются только жёсткие (k ≥ 1).
+    Point pinOrigin = pin.origin;
+    const double pinAngle = pin.angle;
+    const bool pinIsPoint = pin.kind == AnchorPin::Kind::Point;
+    for (std::size_t k = tail.size(); k-- > 1;) {
+        const TailItem &item = tail.at(k);
+        if (item.role != TailRole::Rigid) {
+            continue;
+        }
+        // Сдвиг точки/прямой в начало жёсткого блока: c' = c − L·d.
+        pinOrigin = Point{pinOrigin.x - item.length * std::sin(item.angle),
+                          pinOrigin.z - item.length * std::cos(item.angle)};
+    }
+
+    // Первое пересечение: луч свободного блока × ограничение якоря.
+    // Свободный блок ровно один и он первый (жёсткий первый блок был бы
+    // решён ещё при добавлении: угол с длиной решается изолированно).
+    // Начало первого блока хвоста — конец последнего решённого блока
+    // (непрерывность D-005): у решённого блока координаты конца всегда
+    // заполнены, поэтому начало берётся из геометрии цепочки, а не из
+    // «висящего» состояния хвоста.
+    const TailItem &freeItem = tail.front();
+    const Point freeStart = solvedEndOf(span.start - 1);
+    std::optional<Point> connection;
+    if (pinIsPoint) {
+        // Ограничение-точка: точка обязана лежать на луче свободного блока —
+        // перпендикулярное отклонение ≈ 0, продольная проекция ≥ 0
+        // (справочник §6.4, H3).
+        const double dx = pinOrigin.x - freeStart.x;
+        const double dz = pinOrigin.z - freeStart.z;
+        const double cross = dx * std::cos(freeItem.angle) - dz * std::sin(freeItem.angle);
+        const double along = dx * std::sin(freeItem.angle) + dz * std::cos(freeItem.angle);
+        if (nearlyEqual(cross, 0.0) && along >= -kCompareTolerance) {
+            connection = pinOrigin;
+        }
+    } else {
+        // Ограничение-прямая (пин-поверхность): параметр вдоль прямой любого
+        // знака, параметр луча — только ≥ 0. Правило Крамера для
+        // A + s·uA = B + t·uB (справочник §6.1 P1–P4; смешанные
+        // ограничения — §6.4, H2).
+        const Point dirA{std::sin(freeItem.angle), std::cos(freeItem.angle)};
+        const Point dirB{std::sin(pinAngle), std::cos(pinAngle)};
+        const double det = dirA.x * dirB.z - dirB.x * dirA.z;
+        if (!nearlyEqual(det, 0.0)) {
+            const Point w{pinOrigin.x - freeStart.x, pinOrigin.z - freeStart.z};
+            const double s = (w.x * dirB.z - dirB.x * w.z) / det;
+            if (s >= -kCompareTolerance) {
+                connection = Point{freeStart.x + s * dirA.x, freeStart.z + s * dirA.z};
             }
         }
     }
+    if (!connection.has_value()) {
+        // Пересечение пусто, лежит позади луча или луч параллелен
+        // ограничению.
+        return AppendResult::UnresolvedPrevious;
+    }
 
-    // Шаг 4: изолированное решение нового блока от найденной начальной точки.
+    // Прямой пересчёт хвоста; конец хвоста — начало якоря.
+    const Point tailEnd = recalcTail(span, tail, connection.value());
+
+    // Якорь решается от конца хвоста обычным порядком (шаг 4). При
+    // противоречии якоря пересчитанный хвост остаётся решённым — известный
+    // дефект Н6 аудита 2026-11-22 (нарушение «отказ = ничего не изменилось»);
+    // откат будет добавлен в шаге 3 плана фиксов.
+    return appendSolvedFrom(tailEnd, anchor);
+}
+
+// Шаг 2: доопределение предыдущего блока новым — пара примера 5
+// (длина-без-угла + угол-без-длины, механика SinuTrain: «решается углом
+// следующего блока») или пересечение носителей (D-021).
+std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendResult &failure) {
+    Element &previous = blocks_.back();
+    // З1 (аудит 2026-11-22): у висящего блока хвоста начало неизвестно
+    // (nullopt). До фикса в шаге 3 плана доопределение работает от
+    // заглушки (0,0) — дефектное поведение сохранено намеренно (через
+    // startOf его фиксирует зелёный тест ChamferTailContinuationStubStart).
+    const Point previousStart = states_.back().start.value_or(Point{0.0, 0.0});
+    const std::size_t last = blocks_.size() - 1;
+    // Угол элемента перед доопределяемым (для a2). У висящего соседа
+    // это заглушка 0.0 — часть того же дефекта З1, сохранена до шага 3.
+    const double previousAngle = last > 0 ? states_.at(last - 1).angle : 0.0;
+
+    if (lineIsLengthOnly(previous) && lineIsAngleOnly(block)) {
+        // Пара примера 5: угол нового блока доопределяет предыдущую линию.
+        Element solved = previous;
+        if (block.line.a1.hasValue()) {
+            solved.line.a1 = block.line.a1;
+        } else {
+            solved.line.a2 = block.line.a2;
+        }
+        const LineContext context{previousStart, previousAngle};
+        const SolveResult result = solveLine(solved, context);
+        if (result.status != SolveStatus::Solved) {
+            failure = AppendResult::UnresolvedPrevious;
+            return std::nullopt;
+        }
+        setComputedEnd(solved, result.end);
+        double angle = 0.0;
+        lineAngleOf(solved, previousAngle, angle);
+        previous = solved;
+        states_.back().status = SolveStatus::Solved;
+        states_.back().angle = angle;
+        return result.end;
+    }
+
+    // Шаг 2a: носитель предыдущего блока.
+    const Carrier previousCarrier = carrierOfPrevious(previous, previousStart, previousAngle);
+    if (previousCarrier.kind == Carrier::Kind::None) {
+        failure = AppendResult::UnresolvedPrevious;
+        return std::nullopt;
+    }
+    // Шаг 2b: носитель нового блока (нужен явный конец или дуга-окружность).
+    const Carrier nextCarrier = carrierOfNext(block, previousAngle);
+    if (nextCarrier.kind == Carrier::Kind::None) {
+        failure = AppendResult::UnresolvedPrevious;
+        return std::nullopt;
+    }
+    // Шаг 2c: пересечение носителей (задачи 4–5).
+    std::vector<Point> points;
+    IntersectStatus status = IntersectStatus::None;
+    if (previousCarrier.kind == Carrier::Kind::Ray && nextCarrier.kind == Carrier::Kind::Ray) {
+        status = intersectLineLine(previousCarrier.origin, previousCarrier.value,
+                                   nextCarrier.origin, nextCarrier.value, points);
+    } else if (previousCarrier.kind == Carrier::Kind::Ray &&
+               nextCarrier.kind == Carrier::Kind::Circle) {
+        status = intersectLineArc(previousCarrier.origin, previousCarrier.value, nextCarrier.origin,
+                                  nextCarrier.value, points);
+    } else if (previousCarrier.kind == Carrier::Kind::Circle &&
+               nextCarrier.kind == Carrier::Kind::Ray) {
+        status = intersectArcLine(previousCarrier.origin, previousCarrier.value, nextCarrier.origin,
+                                  nextCarrier.value, points);
+    } else {
+        // Окружность × окружность в этой задаче не реализуется.
+        failure = AppendResult::UnresolvedPrevious;
+        return std::nullopt;
+    }
+    // Шаг 2d: исход пересечения.
+    if (status == IntersectStatus::One && points.size() == 1) {
+        const Point connection = points.front();
+        setComputedEnd(previous, connection);
+        double angle = 0.0;
+        if (previous.kind == ElementKind::Line) {
+            angle = solvedLineAngle(previous, previousStart, previousAngle, connection);
+        } else {
+            angle = solvedArcAngle(previous, previousCarrier.origin, connection);
+        }
+        states_.back().status = SolveStatus::Solved;
+        states_.back().angle = angle;
+        return connection;
+    }
+    if (status == IntersectStatus::Two) {
+        states_.back().status = SolveStatus::Multiple;
+        failure = AppendResult::Ambiguous;
+        return std::nullopt;
+    }
+    // None или Parallel — пересечение вне лучей или носители параллельны.
+    failure = AppendResult::UnresolvedPrevious;
+    return std::nullopt;
+}
+
+// Шаг 4 и якорь каскада: изолированное решение нового блока от известной
+// начальной точки. Точка с координатами решена сразу; «мало данных»
+// допустимо (блок ждёт доопределения). Противоречие — блок не добавляется.
+AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
     Element appended = block;
     SolveStatus status = SolveStatus::Underdetermined;
     double angle = 0.0;
@@ -609,7 +506,9 @@ AppendResult Contour::append(const Element &block) {
         status = SolveStatus::Solved;
         angle = 0.0;  // точка не задаёт направления
     } else if (appended.kind == ElementKind::Line) {
-        const LineContext context{start, angles_.empty() ? 0.0 : angles_.back()};
+        // previousAngle — направление последнего блока цепочки (для якоря
+        // каскада это последний блок пересчитанного хвоста).
+        const LineContext context{start, states_.empty() ? 0.0 : states_.back().angle};
         const SolveResult result = solveLine(appended, context);
         status = result.status;
         if (status == SolveStatus::Solved) {
@@ -634,21 +533,105 @@ AppendResult Contour::append(const Element &block) {
     }
 
     blocks_.push_back(appended);
-    starts_.push_back(start);
-    statuses_.push_back(status);
-    angles_.push_back(status == SolveStatus::Solved ? angle : 0.0);
+    BlockState state;
+    state.start = start;
+    state.status = status;
+    state.angle = status == SolveStatus::Solved ? angle : 0.0;
+    states_.push_back(state);
     return AppendResult::Ok;
 }
+
+// --- Хвост: границы, сборка, пересчёт ---
+
+Contour::TailSpan Contour::tailSpanOf() const {
+    for (std::size_t step = blocks_.size(); step-- > 0;) {
+        if (states_.at(step).status == SolveStatus::Solved) {
+            return TailSpan{step + 1, states_.at(step).angle};
+        }
+    }
+    return TailSpan{};  // недостижимо: блок 0 — всегда решённая точка (шаг 0)
+}
+
+Point Contour::solvedEndOf(std::size_t index) const {
+    return Point{blocks_.at(index).x.value, blocks_.at(index).z.value};
+}
+
+std::optional<Contour::TailItem> Contour::tailItemOf(const Element &block, double previousAngle) {
+    if (block.kind != ElementKind::Line) {
+        return std::nullopt;
+    }
+    double angle = 0.0;
+    if (!lineAngleOf(block, previousAngle, angle)) {
+        return std::nullopt;
+    }
+    if (block.x.hasValue() || block.z.hasValue()) {
+        return std::nullopt;  // явный конец — не участник хвоста (якорь или чужой блок)
+    }
+    if (block.line.length.hasValue()) {
+        if (block.line.length.value <= 0.0) {
+            return std::nullopt;  // бессмысленная длина — не хвост
+        }
+        return TailItem{TailRole::Rigid, angle, block.line.length.value};
+    }
+    return TailItem{TailRole::Free, angle, 0.0};
+}
+
+std::optional<std::vector<Contour::TailItem>> Contour::assembleTail(const TailSpan &span) const {
+    std::vector<TailItem> tail;
+    double runAngle = span.baseAngle;
+    for (std::size_t i = span.start; i < blocks_.size(); ++i) {
+        const std::optional<TailItem> item = tailItemOf(blocks_.at(i), runAngle);
+        if (!item.has_value()) {
+            return std::nullopt;
+        }
+        runAngle = item.value().angle;
+        tail.push_back(item.value());
+    }
+    return tail;
+}
+
+Point Contour::recalcTail(const TailSpan &span, const std::vector<TailItem> &tail,
+                          Point connection) {
+    // Начало первого блока хвоста — конец последнего решённого блока
+    // (solvedEndOf): блок с неизвестным началом появляется только при
+    // недоопределённом предыдущем и не может быть первым в хвосте.
+    Point blockStart = solvedEndOf(span.start - 1);
+    for (std::size_t k = 0; k < tail.size(); ++k) {
+        const TailItem &item = tail.at(k);
+        Element &tailBlock = blocks_.at(span.start + k);
+        Point blockEnd;
+        if (item.role == TailRole::Free) {
+            // Конец свободного блока — точка соединения; длина вычисляется.
+            blockEnd = connection;
+            tailBlock.line.length =
+                Field{std::hypot(blockEnd.x - blockStart.x, blockEnd.z - blockStart.z),
+                      FieldState::Computed};
+        } else {
+            // Жёсткий блок идёт от своего начала на L·d — параметрическая
+            // форма прямой (справочник §6.1, P1).
+            blockEnd = Point{blockStart.x + item.length * std::sin(item.angle),
+                             blockStart.z + item.length * std::cos(item.angle)};
+        }
+        states_.at(span.start + k).start = blockStart;
+        setComputedEnd(tailBlock, blockEnd);
+        states_.at(span.start + k).status = SolveStatus::Solved;
+        states_.at(span.start + k).angle = item.angle;
+        blockStart = blockEnd;
+    }
+    return blockStart;  // конец последнего блока хвоста — начало якоря
+}
+
+// --- Простой доступ ---
 
 std::size_t Contour::size() const {
     return blocks_.size();
 }
 
 SolveStatus Contour::statusOf(std::size_t index) const {
-    if (index >= statuses_.size()) {
+    if (index >= states_.size()) {
         return SolveStatus::Underdetermined;
     }
-    return statuses_.at(index);
+    return states_.at(index).status;
 }
 
 Element Contour::block(std::size_t index) const {
@@ -659,10 +642,14 @@ Element Contour::block(std::size_t index) const {
 }
 
 Point Contour::startOf(std::size_t index) const {
-    if (index >= starts_.size()) {
+    if (index >= states_.size()) {
         return Point{0.0, 0.0};
     }
-    return starts_.at(index);
+    // З1 (аудит 2026-11-22): у висящего блока хвоста начало неизвестно
+    // (nullopt); до фикса в шаге 3 плана публичный API возвращает заглушку
+    // (0,0) — дефектное поведение сохранено и фиксируется зелёным тестом
+    // ChamferTailContinuationStubStart.
+    return states_.at(index).start.value_or(Point{0.0, 0.0});
 }
 
 }  // namespace contour
