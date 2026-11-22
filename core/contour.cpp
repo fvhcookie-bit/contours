@@ -304,12 +304,13 @@ bool Contour::appendTailMember(const Element &block, AppendResult &failure) {
     const TailSpan span = tailSpanOf();
     double runAngle = span.baseAngle;
     for (std::size_t i = span.start; i < blocks_.size(); ++i) {
-        if (!tailItemOf(blocks_.at(i), runAngle).has_value()) {
+        const std::optional<Contour::TailItem> item = tailItemOf(blocks_.at(i), runAngle);
+        if (!item.has_value()) {
             // Неструктурный хвост: продолжать его нельзя (D-031).
             failure = AppendResult::TailUnresolved;
             return false;
         }
-        runAngle = tailItemOf(blocks_.at(i), runAngle).value().angle;
+        runAngle = item.value().angle;
     }
     // Длина нового жёсткого блока — положительна (Н5-согласованность с
     // tailItemOf; свободный блок длины не имеет).
@@ -423,8 +424,7 @@ std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor)
     // восстанавливается к недоопределённому состоянию.
     const std::vector<Element> tailBlocksBackup(blocks_.begin() + static_cast<long>(span.start),
                                                 blocks_.end());
-    const std::vector<BlockState> tailStatesBackup(states_.begin() +
-                                                       static_cast<long>(span.start),
+    const std::vector<BlockState> tailStatesBackup(states_.begin() + static_cast<long>(span.start),
                                                    states_.end());
 
     // Прямой пересчёт хвоста; конец хвоста — начало якоря.
@@ -452,14 +452,15 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
     // начало неизвестно — доопределение «шагом 2» от фальшивой точки
     // запрещено. Известный старт бывает только у решённого предыдущего
     // (но тогда шаг 2 не вызывается) или у блока после решённого.
-    if (!states_.back().start.has_value()) {
+    const BlockState &previousState = states_.back();
+    if (!previousState.start.has_value()) {
         failure = AppendResult::TailUnresolved;
         return std::nullopt;
     }
-    const Point previousStart = states_.back().start.value();
+    const Point previousStart = previousState.start.value();
     const std::size_t last = blocks_.size() - 1;
     // Угол элемента перед доопределяемым (для a2). У висящего соседа угол
-    // неизвестен — but такой случай отсечён проверкой старта выше: шаг 2
+    // неизвестен — такой случай отсечён проверкой старта выше: шаг 2
     // работает только с блоком, у которого известен старт.
     const double previousAngle = last > 0 ? states_.at(last - 1).angle : 0.0;
 
