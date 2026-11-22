@@ -1044,6 +1044,13 @@ std::size_t Contour::size() const {
     return blocks_.size();
 }
 
+double Contour::angleOf(std::size_t index) const {
+    if (index >= states_.size() || states_.at(index).status != SolveStatus::Solved) {
+        return 0.0;
+    }
+    return states_.at(index).angle;
+}
+
 SolveStatus Contour::statusOf(std::size_t index) const {
     if (index >= states_.size()) {
         return SolveStatus::Underdetermined;

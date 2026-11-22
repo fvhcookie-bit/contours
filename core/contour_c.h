@@ -74,6 +74,9 @@ CCBlock contour_block_given(ContourC *handle, int index);
 int contour_alternative_count(ContourC *handle, int index);
 CCPoint contour_alternative(ContourC *handle, int index, int which);
 int contour_resolve_alternative(ContourC *handle, int index, int which);
+double contour_angle(ContourC *handle, int index);
+int contour_turning_preferred(double start_x, double start_z, double previous_angle_rad,
+                              double first_x, double first_z, double second_x, double second_z);
 void contour_clear(ContourC *handle);
 
 #ifdef __cplusplus

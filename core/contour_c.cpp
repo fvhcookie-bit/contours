@@ -162,6 +162,22 @@ int contour_resolve_alternative(ContourC *handle, int index, int which) {
                : -1;
 }
 
+double contour_angle(ContourC *handle, int index) {
+    if (handle == nullptr || index < 0 || index >= contour_size(handle) ||
+        handle->contour.statusOf(static_cast<std::size_t>(index)) != contour::SolveStatus::Solved) {
+        return 0.0;
+    }
+    return handle->contour.angleOf(static_cast<std::size_t>(index));
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+int contour_turning_preferred(double start_x, double start_z, double previous_angle_rad,
+                              double first_x, double first_z, double second_x, double second_z) {
+    return contour::turningPreferred(contour::Point{start_x, start_z}, previous_angle_rad,
+                                     contour::Point{first_x, first_z},
+                                     contour::Point{second_x, second_z});
+}
+
 int contour_output_count_scaled(ContourC *handle, int scale_x) {
     if (handle == nullptr) {
         return -1;

@@ -78,6 +78,19 @@ internal static class NativeMethods
     internal static extern int ContourOutputCountScaled(IntPtr handle, int scaleX);
     [DllImport("contour.dll", EntryPoint = "contour_output_line_scaled", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourOutputLineScaled(IntPtr handle, int index, int scaleX, byte[]? buffer, int bufferSize);
+    [DllImport("contour.dll", EntryPoint = "contour_block_given", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern CcBlock ContourBlockGiven(IntPtr handle, int index);
+    [DllImport("contour.dll", EntryPoint = "contour_alternative_count", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourAlternativeCount(IntPtr handle, int index);
+    [DllImport("contour.dll", EntryPoint = "contour_alternative", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern CcPoint ContourAlternative(IntPtr handle, int index, int which);
+    [DllImport("contour.dll", EntryPoint = "contour_resolve_alternative", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourResolveAlternative(IntPtr handle, int index, int which);
+    [DllImport("contour.dll", EntryPoint = "contour_angle", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern double ContourAngle(IntPtr handle, int index);
+    [DllImport("contour.dll", EntryPoint = "contour_turning_preferred", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourTurningPreferred(double startX, double startZ, double previousAngleRad,
+        double firstX, double firstZ, double secondX, double secondZ);
     [DllImport("contour.dll", EntryPoint = "contour_clear", CallingConvention = CallingConvention.Cdecl)]
     internal static extern void ContourClear(IntPtr handle);
 }
@@ -96,7 +109,14 @@ internal sealed class SafeContour : IDisposable
     public int Size => NativeMethods.ContourSize(handle);
     public int Status(int index) => NativeMethods.ContourStatus(handle, index);
     public CcBlock Block(int index) => NativeMethods.ContourBlock(handle, index);
+    public CcBlock BlockGiven(int index) => NativeMethods.ContourBlockGiven(handle, index);
     public CcPoint Start(int index) => NativeMethods.ContourStart(handle, index);
+    public int AlternativeCount(int index) => NativeMethods.ContourAlternativeCount(handle, index);
+    public CcPoint Alternative(int index, int which) => NativeMethods.ContourAlternative(handle, index, which);
+    public bool ResolveAlternative(int index, int which) => NativeMethods.ContourResolveAlternative(handle, index, which) == 0;
+    public double Angle(int index) => NativeMethods.ContourAngle(handle, index);
+    public static int TurningPreferred(CcPoint start, double previousAngle, CcPoint first, CcPoint second) =>
+        NativeMethods.ContourTurningPreferred(start.X, start.Z, previousAngle, first.X, first.Z, second.X, second.Z);
     public int OutputCount => NativeMethods.ContourOutputCount(handle);
     public int OutputCountScaled(int scaleX) => NativeMethods.ContourOutputCountScaled(handle, scaleX);
     public string OutputLine(int index)
