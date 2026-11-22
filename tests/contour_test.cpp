@@ -726,6 +726,90 @@ TEST(Contour, CascadeRigidChainTwoFreeRejected) {
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 }
 
+TEST(Contour, CascadeChamferAtConeStart) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    Element face;
+    face.kind = ElementKind::Line;
+    face.z = given(0.0);
+    face.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(face), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.z = given(-2.0);
+    chamfer.line.a1 = given(45.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+
+    Element cone;
+    cone.kind = ElementKind::Line;
+    cone.x = given(12.5);
+    cone.z = given(-58.0);
+    cone.line.a1 = given(2.8555555556);
+    ASSERT_EQ(contour.append(cone), AppendResult::Ok);
+
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 13.294, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, 0.0, 0.001);
+    EXPECT_NEAR(contour.block(2).x.value, 15.294, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -2.0, 0.001);
+    EXPECT_NEAR(contour.block(2).line.length.value, 2.828427, 0.001);
+    EXPECT_EQ(contour.block(2).line.length.state, FieldState::Computed);
+    EXPECT_NEAR(contour.block(1).line.length.value, 13.294, 0.001);
+    EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
+    EXPECT_NEAR(contour.block(3).x.value, 12.5, 0.001);
+    EXPECT_NEAR(contour.block(3).z.value, -58.0, 0.001);
+}
+
+TEST(Contour, CascadePinnedEndParallelToAnchorRejectedWithoutMutation) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+    Element face;
+    face.kind = ElementKind::Line;
+    face.z = given(0.0);
+    face.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(face), AppendResult::Ok);
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.z = given(-2.0);
+    chamfer.line.a1 = given(45.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    Element parallelAnchor;
+    parallelAnchor.kind = ElementKind::Line;
+    parallelAnchor.x = given(12.5);
+    parallelAnchor.z = given(-58.0);
+    parallelAnchor.line.a1 = given(90.0);
+    EXPECT_EQ(contour.append(parallelAnchor), AppendResult::UnresolvedPrevious);
+    EXPECT_EQ(contour.size(), 3u);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+}
+
+TEST(Contour, CascadePinnedEndAndTwoFreeRejected) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+    Element face;
+    face.kind = ElementKind::Line;
+    face.z = given(0.0);
+    face.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(face), AppendResult::Ok);
+    Element freeChamfer;
+    freeChamfer.kind = ElementKind::Line;
+    freeChamfer.line.a1 = given(45.0);
+    ASSERT_EQ(contour.append(freeChamfer), AppendResult::Ok);
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.x = given(12.5);
+    anchor.z = given(-58.0);
+    anchor.line.a1 = given(2.8555555556);
+    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
+}
+
 TEST(Contour, CascadeFreeRigidClosedByPin) {
     // Хвост «свободный + жёсткий» закрывается пином-прямой:
     // свободный луч a1=90 (вдоль X из (0,0)); жёсткий поворот a2=90
