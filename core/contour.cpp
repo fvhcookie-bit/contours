@@ -59,6 +59,23 @@ struct Carrier {
 Carrier carrierOfPrevious(const Element &block, Point start, double previousAngle) {
     Carrier carrier;
     if (block.kind == ElementKind::Line) {
+        // Правило владельца (D-032): линия с одной координатой, без углов
+        // и длины — прямая-носитель поверхности. Поверхность x = const —
+        // прямая вдоль Z; поверхность z = const — прямая вдоль X.
+        const bool oneCoordSurface = (block.x.hasValue() != block.z.hasValue()) &&
+                                     !block.line.a1.hasValue() && !block.line.a2.hasValue() &&
+                                     !block.line.length.hasValue();
+        if (oneCoordSurface) {
+            carrier.kind = Carrier::Kind::Line;
+            if (block.x.hasValue()) {
+                carrier.origin = Point{block.x.value, 0.0};
+                carrier.value = 0.0;  // прямая x = const: направление вдоль Z
+            } else {
+                carrier.origin = Point{0.0, block.z.value};
+                carrier.value = kPi / 2.0;  // прямая z = const: направление вдоль X
+            }
+            return carrier;
+        }
         double angle = 0.0;
         if (!lineAngleOf(block, previousAngle, angle)) {
             // Длина без угла или пустая линия — носителя нет.
@@ -612,9 +629,24 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
                 status = IntersectStatus::Two;
             }
         }
+    } else if (isLine(previousCarrier.kind) && isLine(nextCarrier.kind)) {
+        // Прямая × прямая (D-032): обе бесконечные, параметры любого знака.
+        // Одна точка при det ≠ 0; параллельны → Parallel (§6.1, P1–P4).
+        const Point dA{std::sin(previousCarrier.value), std::cos(previousCarrier.value)};
+        const Point dB{std::sin(nextCarrier.value), std::cos(nextCarrier.value)};
+        const double det = dA.x * dB.z - dB.x * dA.z;
+        if (nearlyEqual(det, 0.0)) {
+            status = IntersectStatus::Parallel;
+        } else {
+            const Point w{nextCarrier.origin.x - previousCarrier.origin.x,
+                          nextCarrier.origin.z - previousCarrier.origin.z};
+            const double s = (w.x * dB.z - dB.x * w.z) / det;
+            points.push_back(
+                Point{previousCarrier.origin.x + s * dA.x, previousCarrier.origin.z + s * dA.z});
+            status = IntersectStatus::One;
+        }
     } else {
-        // Окружность × окружность и прямая × прямая в этой задаче
-        // не реализуются.
+        // Окружность × окружность в этой задаче не реализуется.
         failure = AppendResult::UnresolvedPrevious;
         return std::nullopt;
     }
@@ -656,6 +688,58 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         status = SolveStatus::Solved;
         angle = 0.0;  // точка не задаёт направления
     } else if (appended.kind == ElementKind::Line) {
+        // Правила владельца (D-032 уточнение, шаг «ступенчатый вал»): линия
+        // с одной координатой, без углов и длины. Никаких Computed-подстановок
+        // при вводе; записи — только после принятия блока, и только Given.
+        // Углы не пишутся вовсе; направление фиксируется внутренне (для a2).
+        const bool oneCoordOnly = appended.x.hasValue() != appended.z.hasValue() &&
+                                  !appended.line.a1.hasValue() && !appended.line.a2.hasValue() &&
+                                  !appended.line.length.hasValue();
+        if (oneCoordOnly && appended.x.hasValue()) {
+            // Задан X. Предыдущая координата той же оси — start.x.
+            if (nearlyEqual(appended.x.value, start.x)) {
+                // Та же координата → прямая-носитель поверхности x = const:
+                // «мало данных», конец вычислит следующий блок. Угол пуст.
+                blocks_.push_back(appended);
+                BlockState tailState;
+                tailState.start = start;
+                tailState.status = SolveStatus::Underdetermined;
+                tailState.angle = toRadians(90.0);  // внутренне: вдоль X
+                states_.push_back(tailState);
+                return AppendResult::Ok;
+            }
+            // Другая координата → осевое движение: вторая координата = старт,
+            // Given. a1 остаётся пустым; направление — внутренне.
+            appended.z = Field{start.z, FieldState::Given};
+            blocks_.push_back(appended);
+            BlockState solvedState;
+            solvedState.start = start;
+            solvedState.status = SolveStatus::Solved;
+            solvedState.angle = toRadians(90.0);
+            states_.push_back(solvedState);
+            return AppendResult::Ok;
+        }
+        if (oneCoordOnly && appended.z.hasValue()) {
+            // Задан Z: зеркально (движение вдоль Z).
+            if (nearlyEqual(appended.z.value, start.z)) {
+                blocks_.push_back(appended);
+                BlockState tailState;
+                tailState.start = start;
+                tailState.status = SolveStatus::Underdetermined;
+                tailState.angle = toRadians(0.0);  // внутренне: вдоль Z
+                states_.push_back(tailState);
+                return AppendResult::Ok;
+            }
+            appended.x = Field{start.x, FieldState::Given};
+            blocks_.push_back(appended);
+            BlockState solvedState;
+            solvedState.start = start;
+            solvedState.status = SolveStatus::Solved;
+            solvedState.angle = toRadians(0.0);
+            states_.push_back(solvedState);
+            return AppendResult::Ok;
+        }
+
         // previousAngle — направление последнего блока цепочки (для якоря
         // каскада это последний блок пересчитанного хвоста).
         const LineContext context{start, states_.empty() ? 0.0 : states_.back().angle};
@@ -669,12 +753,6 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
                 appended.line.length = Field{result.computedLength, FieldState::Computed};
             }
             angle = solvedLineAngle(appended, start, context.previousAngle, result.end);
-            // Серый вычисленный угол (запрос владельца 2026-11-22): если
-            // углы не заданы, фактический угол движения (atan2 по хорде)
-            // записывается в a1 как Computed — UI показывает серым.
-            if (!appended.line.a1.hasValue() && !appended.line.a2.hasValue()) {
-                appended.line.a1 = Field{angle * 180.0 / kPi, FieldState::Computed};
-            }
         }
     } else {
         const ArcContext context{start};

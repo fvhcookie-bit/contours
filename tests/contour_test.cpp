@@ -488,6 +488,96 @@ TEST(Contour, AngleWithLengthStaysDirectional) {
     EXPECT_NEAR(contour.block(1).z.value, 4.8296, 0.001);
 }
 
+// --- Правила владельца 2026-11-22 (D-032 уточнение, шаг «ступенчатый вал
+// --- и фаска»): одна координата ≠ предыдущей — осевое движение (решается
+// --- сразу); одна координата = предыдущей — прямая-носитель (a1 Computed,
+// --- «мало данных», конец вычисляет следующий блок); приращение фаски —
+// --- от известной координаты поверхности.
+
+// Осевое движение: одна координата ≠ предыдущей — решается сразу,
+// вторая координата Given (подставлена), a1 Computed (90°).
+TEST(Contour, AxisLineDifferentCoordinateSolvesAtOnce) {
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(10.0, -10.0)), AppendResult::Ok);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.x = given(15.0);  // X15: движение вдоль X, Z наследуется
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 15.0, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, -10.0, 0.001);
+    EXPECT_EQ(contour.block(1).z.state, FieldState::Given);  // подставлена как ввод
+    // Углы пустые (владелец: никаких Computed-подстановок при вводе одной
+    // координаты); направление зафиксировано внутренне (для a2).
+    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Unset);
+}
+
+// Та же координата → прямая-носитель: a1 Computed 90°, «мало данных»,
+// конец неизвестен. Приращение следующего блока считается от известной
+// координаты поверхности. Фаска (конец + наклон) закрывает носитель.
+TEST(Contour, SameCoordinateSurfaceClosedByChamfer) {
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(10.0, -10.0)), AppendResult::Ok);
+
+    // Линия Z−10 (= предыдущей) → поверхность z = −10, a1 = 90 Computed.
+    Element surface;
+    surface.kind = ElementKind::Line;
+    surface.z = given(-10.0);
+    ASSERT_EQ(contour.append(surface), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    // Угол пуст (правило владельца); «вдоль X» — внутреннее направление.
+    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Unset);
+
+    // Фаска: конец (24, −13) — приращение −3 от известной поверхности (−10),
+    // наклон 30° (наклон прямой). Начало фаски: пересечение прямой
+    // z = −10 с прямой наклона 30° через (24, −13):
+    // x = 24 − 3·tan(30°) ≈ 24 − 1.7321 = 22.2679.
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.line.a1 = given(-30.0);  // наклон прямой −30° (≡150°, mod 180):
+    // прямая через (24,−13) и начало фаски (22.27,−10) — знаки зеркальны
+    chamfer.x = given(24.0);
+    chamfer.z = given(-13.0);  // абсолют: −10 − 3
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 24.0 - 3.0 * 0.57735, 0.001);  // 22.2679
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(2).x.value, 24.0, 0.001);
+    EXPECT_NEAR(contour.block(2).z.value, -13.0, 0.001);
+}
+
+// Ступенчатый вал владельца (G-код стиль): все линии по одной координате,
+// каждая решается сразу.
+TEST(Contour, SteppedShaftGCodeStyle) {
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+
+    const double xs[] = {20.0, 24.0, 25.0, 40.0};
+    const double zs[] = {-10.0, -12.0, -20.0, -30.0};
+    for (int i = 0; i < 4; ++i) {
+        Element line;
+        line.kind = ElementKind::Line;
+        line.x = given(xs[i]);
+        ASSERT_EQ(contour.append(line), AppendResult::Ok);
+
+        Element lineZ;
+        lineZ.kind = ElementKind::Line;
+        lineZ.z = given(zs[i]);
+        ASSERT_EQ(contour.append(lineZ), AppendResult::Ok);
+    }
+    // 9 блоков: точка + 8 осевых движений, все решены.
+    EXPECT_EQ(contour.size(), 9u);
+    for (std::size_t i = 0; i < 9; ++i) {
+        EXPECT_EQ(contour.statusOf(i), SolveStatus::Solved) << "block " << i;
+    }
+    EXPECT_NEAR(contour.block(8).x.value, 40.0, 0.001);
+    EXPECT_NEAR(contour.block(8).z.value, -30.0, 0.001);
+}
+
 TEST(Contour, ProjectionInputComputesLength) {
     // Запрос владельца 2026-11-22: на чертеже длина элемента, идущего под
     // углом, часто неизвестна — известна проекция на ось («идёт от −25 до
