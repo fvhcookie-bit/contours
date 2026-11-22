@@ -593,6 +593,11 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         status = result.status;
         if (status == SolveStatus::Solved) {
             setComputedEnd(appended, result.end);
+            // Длина из проекции (запрос владельца: на чертеже известна
+            // проекция на ось, не длина) — записывается как Computed.
+            if (!appended.line.length.hasValue() && result.computedLength > 0.0) {
+                appended.line.length = Field{result.computedLength, FieldState::Computed};
+            }
             angle = solvedLineAngle(appended, start, context.previousAngle, result.end);
         }
     } else {

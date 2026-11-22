@@ -23,6 +23,9 @@ struct SolveResult {
     std::vector<Point> solutions;  // варианты P2 (при Multiple)
     Point center;                  // центр дуги (при Solved, для дуги)
     double radius = 0.0;           // радиус дуги (при Solved, для дуги)
+    double computedLength = 0.0;   // длина линии из проекции (Solved, если
+                                   // длина не была задана — записывает
+                                   // контур как Computed; D-022 — §6.1/P3)
 };
 
 }  // namespace contour

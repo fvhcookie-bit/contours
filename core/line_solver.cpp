@@ -154,8 +154,14 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
             }
             const double dx = block.x.value - context.start.x;
             const double length = dx / sine;
+            // Длина вычислена из проекции — записывается как Computed
+            // (запрос владельца: на чертеже часто известна проекция на ось,
+            // а не длина элемента). Положительность — из геометрии проекции.
             result.status = SolveStatus::Solved;
             result.end = Point{block.x.value, context.start.z + length * std::cos(angleRad)};
+            if (!block.line.length.hasValue()) {
+                result.computedLength = length;
+            }
             return result;
         }
 
@@ -171,6 +177,9 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
         const double length = dz / cosine;
         result.status = SolveStatus::Solved;
         result.end = Point{context.start.x + length * std::sin(angleRad), block.z.value};
+        if (!block.line.length.hasValue()) {
+            result.computedLength = length;
+        }
         return result;
     }
 

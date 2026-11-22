@@ -386,6 +386,27 @@ TEST(Contour, Example7BothDirectionsZ) {
     EXPECT_NEAR(contour.block(2).z.value, -5.0, 0.001);
 }
 
+TEST(Contour, ProjectionInputComputesLength) {
+    // Запрос владельца 2026-11-22: на чертеже длина элемента, идущего под
+    // углом, часто неизвестна — известна проекция на ось («идёт от −25 до
+    // −28»). Ввод: угол + одна координата → ядро вычисляет конец и длину
+    // (Computed). a1=135°: ΔZ<0, ΔX>0 — из (0,−25) в z=−28 → x=+3.
+    Contour contour;
+
+    ASSERT_EQ(contour.append(point(0.0, -25.0)), AppendResult::Ok);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.line.a1 = given(135.0);
+    line.z = given(-28.0);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).z.value, -28.0, 0.001);
+    EXPECT_NEAR(contour.block(1).x.value, 3.0, 0.001);
+    EXPECT_NEAR(contour.block(1).line.length.value, 4.2426, 0.001);
+    EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
+}
+
 TEST(Contour, CascadeChamferScenario) {
     // Сценарий владельца (D-031): переход с торца на диаметр через фаску,
     // не считая вручную начало фаски на торце и её приход по Z.
