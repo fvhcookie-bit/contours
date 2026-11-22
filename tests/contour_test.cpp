@@ -490,7 +490,7 @@ TEST(Contour, AngleWithLengthStaysDirectional) {
 
 // --- Правила владельца 2026-11-22 (D-032 уточнение, шаг «ступенчатый вал
 // --- и фаска»): одна координата ≠ предыдущей — осевое движение (решается
-// --- сразу); одна координата = предыдущей — прямая-носитель (угол пуст,
+// --- сразу); одна координата = предыдущей — прямая-носитель (угол Given,
 // --- «мало данных», конец вычисляет следующий блок); приращение фаски —
 // --- от известной координаты прямой.
 
@@ -517,7 +517,7 @@ TEST(Contour, AxisLineDifferentCoordinateSolvesAtOnce) {
     EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
 }
 
-// Та же координата → прямая-носитель: угол пуст, «мало данных»,
+// Та же координата → прямая-носитель: угол Given, «мало данных»,
 // конец неизвестен. Приращение следующего блока считается от известной
 // координаты прямой. Фаска (конец + наклон) закрывает носитель.
 TEST(Contour, SameCoordinateLineClosedByChamfer) {
@@ -525,14 +525,14 @@ TEST(Contour, SameCoordinateLineClosedByChamfer) {
 
     ASSERT_EQ(contour.append(point(10.0, -10.0)), AppendResult::Ok);
 
-    // Линия Z−10 (= предыдущей) → прямая z = −10, угол пуст.
+    // Линия Z−10 (= предыдущей) → прямая z = −10, a1=90° Given.
     Element line;
     line.kind = ElementKind::Line;
     line.z = given(-10.0);
     ASSERT_EQ(contour.append(line), AppendResult::Ok);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
-    // Угол пуст (правило владельца); «вдоль X» — внутреннее направление.
-    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Unset);
+    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Given);
+    EXPECT_DOUBLE_EQ(contour.block(1).line.a1.value, 90.0);
 
     // Фаска: конец (24, −13) — приращение −3 от известной прямой (−10),
     // наклон 30° (наклон прямой). Начало фаски: пересечение прямой
@@ -550,6 +550,30 @@ TEST(Contour, SameCoordinateLineClosedByChamfer) {
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(2).x.value, 24.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -13.0, 0.001);
+}
+
+TEST(Contour, SameCoordinateXGivesLineAlongZ) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(10.0, -10.0)), AppendResult::Ok);
+
+    Element line;
+    line.kind = ElementKind::Line;
+    line.x = given(10.0);
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.block(1).line.a1.state, FieldState::Given);
+    EXPECT_DOUBLE_EQ(contour.block(1).line.a1.value, 0.0);
+
+    Element next;
+    next.kind = ElementKind::Line;
+    next.line.a1 = given(30.0);
+    next.x = given(12.0);
+    next.z = given(-12.0);
+    ASSERT_EQ(contour.append(next), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_NEAR(contour.block(1).x.value, 10.0, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, -12.0 - 2.0 / std::tan(30.0 * 3.14159265358979323846 / 180.0), 0.001);
+    EXPECT_EQ(contour.block(1).z.state, FieldState::Computed);
 }
 
 // Ступенчатый вал владельца (G-код стиль): все линии по одной координате,

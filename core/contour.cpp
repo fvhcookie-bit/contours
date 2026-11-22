@@ -62,9 +62,14 @@ Carrier carrierOfPrevious(const Element &block, Point start, double previousAngl
         // Правило владельца (D-032): линия с одной координатой, без углов
         // и длины — прямая-носитель. Прямая x = const — вдоль Z;
         // прямая z = const — вдоль X.
-        const bool oneCoordLine = (block.x.hasValue() != block.z.hasValue()) &&
-                                  !block.line.a1.hasValue() && !block.line.a2.hasValue() &&
-                                  !block.line.length.hasValue();
+        const bool oneCoordinate = block.x.hasValue() != block.z.hasValue();
+        const bool noOtherConstraints = !block.line.a2.hasValue() && !block.line.length.hasValue();
+        const bool hasGivenAngle = block.line.a1.hasValue();
+        const bool angleMatchesCarrier =
+            !hasGivenAngle ||
+            (block.x.hasValue() ? nearlyEqual(std::abs(std::sin(toRadians(block.line.a1.value))), 0.0)
+                                : nearlyEqual(std::abs(std::cos(toRadians(block.line.a1.value))), 0.0));
+        const bool oneCoordLine = oneCoordinate && noOtherConstraints && angleMatchesCarrier;
         if (oneCoordLine) {
             carrier.kind = Carrier::Kind::Line;
             if (block.x.hasValue()) {
@@ -701,11 +706,12 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
                 // Та же координата → прямая-носитель x = const:
                 // «мало данных» (конец не вычисляется явно — D-032.2 запрет
                 // Computed), пустые поля остаются пустыми до закрытия хвоста.
-                blocks_.push_back(appended);
                 BlockState tailState;
                 tailState.start = start;
                 tailState.status = SolveStatus::Underdetermined;
-                tailState.angle = toRadians(90.0);  // внутренне: вдоль X
+                appended.line.a1 = Field{0.0, FieldState::Given};
+                tailState.angle = toRadians(0.0);  // прямая x = const, вдоль Z
+                blocks_.push_back(appended);
                 states_.push_back(tailState);
                 return AppendResult::Ok;
             }
@@ -726,11 +732,12 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         if (oneCoordOnly && appended.z.hasValue()) {
             // Задан Z: зеркально (движение вдоль Z).
             if (nearlyEqual(appended.z.value, start.z)) {
-                blocks_.push_back(appended);
                 BlockState tailState;
                 tailState.start = start;
                 tailState.status = SolveStatus::Underdetermined;
-                tailState.angle = toRadians(0.0);  // внутренне: вдоль Z
+                appended.line.a1 = Field{90.0, FieldState::Given};
+                tailState.angle = toRadians(90.0);  // прямая z = const, вдоль X
+                blocks_.push_back(appended);
                 states_.push_back(tailState);
                 return AppendResult::Ok;
             }
