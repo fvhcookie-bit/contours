@@ -214,10 +214,15 @@ AnchorPin anchorPinOf(const Element &block, double previousAngle) {
             return pin;
         }
         if ((hasX || hasZ) && hasAngle) {
-            // Пин-поверхность: направление вдоль оси, координата перпендикулярна
-            // ему. Движение вдоль X (|sin| велик): заданный X — вдоль движения,
-            // не ограничение; заданный Z — перпендикулярная поверхность z=const.
-            const bool alongX = std::abs(std::sin(angle)) > 0.5;
+            // Пин-поверхность — только осевое направление (D-031c): угол
+            // кратен 90° (движение точно вдоль X или Z). О3 (аудит): неосевой
+            // угол — не пин, явный отказ вместо эвристики |sin|>0.5.
+            const bool axisAligned = nearlyEqual(std::abs(std::sin(angle)), 1.0) ||
+                                     nearlyEqual(std::abs(std::cos(angle)), 1.0);
+            if (!axisAligned) {
+                return pin;  // неосевое направление — не пин-поверхность
+            }
+            const bool alongX = nearlyEqual(std::abs(std::sin(angle)), 1.0);
             if ((alongX && hasX) || (!alongX && hasZ)) {
                 return pin;  // координата вдоль направления — не ограничение
             }

@@ -3,6 +3,8 @@
 
 #include "core/contour_c.h"
 
+#include "core/contour.h"
+
 #include <vector>
 
 namespace {
@@ -165,5 +167,47 @@ TEST(ContourC, BlockRoundTrip) {
     EXPECT_DOUBLE_EQ(result.line.length.value, 20.0);
     EXPECT_DOUBLE_EQ(result.line.a1.value, 30.0);
     EXPECT_EQ(result.line.a1.state, CC_FIELD_GIVEN);
+    contour_destroy(handle);
+}
+
+// Н1 (аудит 2026-11-22): код результата CC_APPEND_TAIL_UNRESOLVED (5)
+// проходит через C ABI, и значения enum C ↔ C++ совпадают. Хвост
+// [дуга-Underdetermined (не участник)] + линия-угол: пополнение хвоста
+// отклоняется TailUnresolved сразу (шаг 3 плана фиксов).
+TEST(ContourC, TailUnresolvedResultThroughCAbi) {
+    // Соответствие значений enum: C-заголовок ↔ ядро (защита от
+    // молчаливого разъезда при вставке значения в AppendResult).
+    static_assert(CC_APPEND_OK == static_cast<int>(contour::AppendResult::Ok));
+    static_assert(CC_APPEND_EMPTY == static_cast<int>(contour::AppendResult::Empty));
+    static_assert(CC_APPEND_AMBIGUOUS == static_cast<int>(contour::AppendResult::Ambiguous));
+    static_assert(CC_APPEND_UNRESOLVED_PREVIOUS ==
+                  static_cast<int>(contour::AppendResult::UnresolvedPrevious));
+    static_assert(CC_APPEND_CONTRADICTION ==
+                  static_cast<int>(contour::AppendResult::Contradiction));
+    static_assert(CC_APPEND_TAIL_UNRESOLVED ==
+                  static_cast<int>(contour::AppendResult::TailUnresolved));
+
+    ContourC *handle = contour_create();
+    ASSERT_NE(handle, nullptr);
+
+    CCBlock origin = point(0.0, 0.0);
+    ASSERT_EQ(contour_append(handle, &origin), CC_APPEND_OK);
+
+    CCBlock arc{};
+    arc.kind = CC_KIND_ARC;
+    arc.arc.i = given(0.0);
+    arc.arc.k = given(10.0);
+    arc.radius = given(10.0);
+    ASSERT_EQ(contour_append(handle, &arc), CC_APPEND_OK);
+    EXPECT_EQ(contour_status(handle, 1), CC_STATUS_UNDERDETERMINED);
+
+    CCBlock tailLine{};
+    tailLine.kind = CC_KIND_LINE;
+    tailLine.line.a1 = given(45.0);
+    // Неструктурный хвост (дуга — не участник): линия не добавляется.
+    EXPECT_EQ(contour_append(handle, &tailLine), CC_APPEND_TAIL_UNRESOLVED);
+    EXPECT_EQ(contour_size(handle), 2);
+    EXPECT_EQ(contour_status(handle, 1), CC_STATUS_UNDERDETERMINED);
+
     contour_destroy(handle);
 }

@@ -95,7 +95,7 @@ TEST(Line, BothA1AndA2IsContradiction) {
 
 // --- Тестовая сетка по аудиту 2026-11-22 (шаг 1 плана фиксов). ---
 
-TEST(Line, DISABLED_NegativeLengthWithAngleIsContradiction) {
+TEST(Line, NegativeLengthWithAngleIsContradiction) {
     // Аудит 2026-11-22, S11 (Н5): длина + угол с L=−10 — сейчас направление
     // молча разворачивается (Solved, конец (0,−10)); должно быть
     // Contradiction (длина ≤ 0 — недопустимый ввод, как в ветке «одна

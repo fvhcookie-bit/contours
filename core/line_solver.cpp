@@ -82,7 +82,14 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
     }
 
     // Заданы длина и угол — конечная точка вычисляется однозначно.
+    // Н5 (аудит 2026-11-22): длина ≤ 0 недопустима и здесь — направление
+    // задаётся углом, «идти в обратную сторону» выражается углом 180°
+    // (согласовано с tailItemOf и веткой «длина + координата»).
     if (hasLength && hasAngle) {
+        if (block.line.length.value <= 0.0) {
+            result.status = SolveStatus::Contradiction;
+            return result;
+        }
         double angleRad = 0.0;
         lineAngle(block, context, angleRad);
         const double dx = block.line.length.value * std::sin(angleRad);
