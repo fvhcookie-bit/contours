@@ -333,6 +333,7 @@ public partial class MainWindow : Window
         {
             if (!TryField(RadiusTextBox, "Радиус", silent, out block.Radius) || !TryField(ITextBox, "I", silent, out block.Arc.I) || !TryField(KTextBox, "K", silent, out block.Arc.K) ||
                 !TryAngleField("B1", silent, out block.Arc.B1) || !TryAngleField("B2", silent, out block.Arc.B2)) return false;
+            if (block.Arc.I.State == 1) block.Arc.I.Value /= 2.0; // I — диаметральная координата X у пользователя (D-036).
             block.Arc.Direction = DirectionComboBox.SelectedIndex;
         }
         return true;
@@ -371,10 +372,18 @@ public partial class MainWindow : Window
         field = new CcField();
         if (box.IsReadOnly) return true;
         string text = box.Text.Trim();
-        if (!text.StartsWith("++") && !text.StartsWith("--")) return TryField(box, name, silent, out field);
+        if (!text.StartsWith("++") && !text.StartsWith("--"))
+        {
+            if (!TryField(box, name, silent, out field)) return false;
+            if (name == "X" && field.State == 1) field.Value /= 2.0;
+            return true;
+        }
         if (!hasBase) { if (!silent) { ResultText.Text = "Приращение ++/-- недоступно: нет базовой точки (это первый блок или предыдущий не решён)."; box.Focus(); } return false; }
         if (!double.TryParse(text.Substring(2), NumberStyles.Float, CultureInfo.InvariantCulture, out double delta))
         { if (!silent) { ResultText.Text = "После ++ или -- должно быть число, например ++5 или --2.5."; box.Focus(); } return false; }
+        // База хранится ядром в радиусах; X-приращение вводится диаметром,
+        // поэтому сначала переводим только приращение и прибавляем к базе.
+        if (name == "X") delta /= 2.0;
         double value = text.StartsWith("++") ? baseValue + delta : baseValue - delta;
         field = new CcField { Value = value, State = 1 };
         return true;
@@ -419,7 +428,7 @@ public partial class MainWindow : Window
                 previewRunning = true;
                 try
                 {
-                    box.Text = FieldText(field);  // Given: белый, редактируемый
+                    box.Text = FieldText(field, IsXBox(box));  // Given: белый, редактируемый
                 }
                 finally { previewRunning = false; }
                 break;
@@ -582,7 +591,7 @@ public partial class MainWindow : Window
                 if (box.Name == prefix + "MTextBox") return mm.ToString(CultureInfo.InvariantCulture);
                 if (box.Name == prefix + "STextBox") return ss.ToString("0.####", CultureInfo.InvariantCulture);
             }
-        return FieldText(field);
+        return FieldText(field, IsXBox(box));
     }
 
     private System.Collections.Generic.List<(TextBox Box, CcField Field)> FieldBoxes(string tag, CcBlock b)
@@ -716,18 +725,18 @@ public partial class MainWindow : Window
             switch (tag)
             {
                 case "point":
-                    XTextBox.Text = FieldTextGiven(b.X); ZTextBox.Text = FieldTextGiven(b.Z); break;
+                    XTextBox.Text = FieldTextGiven(b.X, scaleX: true); ZTextBox.Text = FieldTextGiven(b.Z); break;
                 case "line":
-                    LineXTextBox.Text = FieldTextGiven(b.X); LineZTextBox.Text = FieldTextGiven(b.Z);
+                    LineXTextBox.Text = FieldTextGiven(b.X, scaleX: true); LineZTextBox.Text = FieldTextGiven(b.Z);
                     LengthTextBox.Text = FieldTextGiven(b.Line.Length);
                     SetAngleInputs("A1", b.Line.A1); SetAngleInputs("A2", b.Line.A2); break;
                 case "hline":
                     HLineZTextBox.Text = FieldTextGiven(b.Z); HLengthTextBox.Text = FieldTextGiven(b.Line.Length); break;
                 case "vline":
-                    VLineXTextBox.Text = FieldTextGiven(b.X); VLengthTextBox.Text = FieldTextGiven(b.Line.Length); break;
+                    VLineXTextBox.Text = FieldTextGiven(b.X, scaleX: true); VLengthTextBox.Text = FieldTextGiven(b.Line.Length); break;
                 case "arc":
-                    ArcXTextBox.Text = FieldTextGiven(b.X); ArcZTextBox.Text = FieldTextGiven(b.Z);
-                    RadiusTextBox.Text = FieldTextGiven(b.Radius); ITextBox.Text = FieldTextGiven(b.Arc.I); KTextBox.Text = FieldTextGiven(b.Arc.K);
+                    ArcXTextBox.Text = FieldTextGiven(b.X, scaleX: true); ArcZTextBox.Text = FieldTextGiven(b.Z);
+                    RadiusTextBox.Text = FieldTextGiven(b.Radius); ITextBox.Text = FieldTextGiven(b.Arc.I, scaleX: true); KTextBox.Text = FieldTextGiven(b.Arc.K);
                     SetAngleInputs("B1", b.Arc.B1); SetAngleInputs("B2", b.Arc.B2);
                     DirectionComboBox.SelectedIndex = b.Arc.Direction; break;
             }
@@ -741,13 +750,15 @@ public partial class MainWindow : Window
             if (KindComboBox.Items[i] is ComboBoxItem item && (string)item.Tag == tag) { KindComboBox.SelectedIndex = i; return; }
     }
 
-    private static string FieldText(CcField f) => f.State == 0 ? string.Empty : f.Value.ToString("G", CultureInfo.InvariantCulture);
+    private static string FieldText(CcField f, bool scaleX = false) => f.State == 0 ? string.Empty : (scaleX ? f.Value * 2.0 : f.Value).ToString("G", CultureInfo.InvariantCulture);
 
     // Текст для поля правки: только явно заданное значение (Given);
     // вычисленное или незаданное — пустая строка (пересчитается при сохранении).
-    private static string FieldTextGiven(CcField f) => f.State == 1 ? f.Value.ToString("G", CultureInfo.InvariantCulture) : string.Empty;
+    private static string FieldTextGiven(CcField f, bool scaleX = false) => f.State == 1 ? (scaleX ? f.Value * 2.0 : f.Value).ToString("G", CultureInfo.InvariantCulture) : string.Empty;
 
-    private void RefreshLists() { BlocksList.Items.Clear(); for (int i = 0; i < contour.Size; i++) { CcBlock b = contour.Block(i); BlocksList.Items.Add(new { Number = i + 1, Kind = ((CcKind)b.Kind).ToString(), Status = StatusWord((CcStatus)contour.Status(i)), X = Format(b.X), Z = Format(b.Z) }); } List<string> lines = new(); for (int i = 0; i < contour.OutputCount; i++) lines.Add(contour.OutputLine(i)); OutputTextBox.Text = string.Join(Environment.NewLine, lines); }
+    private static bool IsXBox(TextBox box) => box.Name is "XTextBox" or "LineXTextBox" or "VLineXTextBox" or "ArcXTextBox" or "ITextBox";
+
+    private void RefreshLists() { BlocksList.Items.Clear(); for (int i = 0; i < contour.Size; i++) { CcBlock b = contour.Block(i); BlocksList.Items.Add(new { Number = i + 1, Kind = ((CcKind)b.Kind).ToString(), Status = StatusWord((CcStatus)contour.Status(i)), X = Format(b.X, scaleX: true), Z = Format(b.Z) }); } List<string> lines = new(); for (int i = 0; i < contour.OutputCountScaled(2); i++) lines.Add(contour.OutputLineScaled(i, 2)); OutputTextBox.Text = string.Join(Environment.NewLine, lines); }
 
     private void Clear_Click(object sender, RoutedEventArgs e) {
         ExitEditMode();
@@ -784,7 +795,7 @@ public partial class MainWindow : Window
             if (!box.IsReadOnly && box.IsVisible) { box.Focus(); return; }
     }
 
-    private static string Format(CcField f) => f.State == 0 ? "—" : f.Value.ToString("G", CultureInfo.InvariantCulture);
+    private static string Format(CcField f, bool scaleX = false) => f.State == 0 ? "—" : (scaleX ? f.Value * 2.0 : f.Value).ToString("G", CultureInfo.InvariantCulture);
     private static string StatusWord(CcStatus s) => s switch { CcStatus.Solved => "решён", CcStatus.Multiple => "несколько решений", CcStatus.Underdetermined => "мало данных", _ => "противоречие" };
     private static string StatusMessage(CcStatus s) => s switch { CcStatus.Solved => "Добавлено. Блок решён.", CcStatus.Underdetermined => "Добавлено. Данных мало — блок будет доопределён следующим шагом.", CcStatus.Multiple => "Добавлено. Несколько решений — уточните ввод (например, измените радиус/длину).", _ => "Противоречивые данные: решения нет. Блок не добавлен." };
     private static string AppendMessage(CcAppendResult r) => r switch { CcAppendResult.Empty => "Контур начинается с точки.", CcAppendResult.Ambiguous => "Точка соединения неоднозначна: предыдущий блок имеет два варианта. Уточните ввод предыдущего или нового блока. Новый блок не добавлен.", CcAppendResult.UnresolvedPrevious => "Предыдущий блок не удаётся доопределить этим блоком. Новый блок не добавлен. Измените предыдущий или введите блок с явной конечной точкой.", CcAppendResult.Contradiction => "Противоречивые данные: решения нет. Блок не добавлен.", CcAppendResult.TailUnresolved => "Цепочка «мало данных» не закрывается этим блоком: нужен явный конец с направлением или осевое направление с перпендикулярной координатой (например, вдоль Z и X=50). Новый блок не добавлен.", _ => "Ошибка добавления." };

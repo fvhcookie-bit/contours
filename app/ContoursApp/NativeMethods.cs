@@ -74,6 +74,10 @@ internal static class NativeMethods
     internal static extern int ContourOutputCount(IntPtr handle);
     [DllImport("contour.dll", EntryPoint = "contour_output_line", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourOutputLine(IntPtr handle, int index, byte[]? buffer, int bufferSize);
+    [DllImport("contour.dll", EntryPoint = "contour_output_count_scaled", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourOutputCountScaled(IntPtr handle, int scaleX);
+    [DllImport("contour.dll", EntryPoint = "contour_output_line_scaled", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourOutputLineScaled(IntPtr handle, int index, int scaleX, byte[]? buffer, int bufferSize);
     [DllImport("contour.dll", EntryPoint = "contour_clear", CallingConvention = CallingConvention.Cdecl)]
     internal static extern void ContourClear(IntPtr handle);
 }
@@ -94,6 +98,7 @@ internal sealed class SafeContour : IDisposable
     public CcBlock Block(int index) => NativeMethods.ContourBlock(handle, index);
     public CcPoint Start(int index) => NativeMethods.ContourStart(handle, index);
     public int OutputCount => NativeMethods.ContourOutputCount(handle);
+    public int OutputCountScaled(int scaleX) => NativeMethods.ContourOutputCountScaled(handle, scaleX);
     public string OutputLine(int index)
     {
         int length = NativeMethods.ContourOutputLine(handle, index, null, 0);
@@ -101,6 +106,14 @@ internal sealed class SafeContour : IDisposable
         byte[] buffer = new byte[length + 1];
         int written = NativeMethods.ContourOutputLine(handle, index, buffer, buffer.Length);
         return System.Text.Encoding.ASCII.GetString(buffer, 0, written);
+    }
+    public string OutputLineScaled(int index, int scaleX)
+    {
+        int length = NativeMethods.ContourOutputLineScaled(handle, index, scaleX, null, 0);
+        if (length < 0) return string.Empty;
+        byte[] buffer = new byte[length + 1];
+        int written = NativeMethods.ContourOutputLineScaled(handle, index, scaleX, buffer, buffer.Length);
+        return Encoding.ASCII.GetString(buffer, 0, written);
     }
     public void Clear() => NativeMethods.ContourClear(handle);
 
