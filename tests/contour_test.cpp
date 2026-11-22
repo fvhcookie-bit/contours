@@ -393,7 +393,7 @@ TEST(Contour, Example7BothDirectionsZ) {
 
 // Случай владельца: P1(0,0) → P2 неявно (a1=90 без конца) → P3 (X10, Z−1,
 // a1=−45). −45 и 135 — один наклон прямой; соединение на луче подхода
-// в (9,0), фаска до (10,−1), длина √5 ≈ 2.2361.
+// в (9,0), фаска до (10,−1), длина √2 ≈ 1.4142.
 TEST(Contour, ExplicitEndAngleIsLineConstraint) {
     Contour contour;
 
@@ -416,7 +416,7 @@ TEST(Contour, ExplicitEndAngleIsLineConstraint) {
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(2).x.value, 10.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -1.0, 0.001);
-    EXPECT_NEAR(contour.block(2).line.length.value, 2.2361, 0.001);
+    EXPECT_NEAR(contour.block(2).line.length.value, 1.4142, 0.001);
     EXPECT_EQ(contour.block(2).line.length.state, FieldState::Computed);
 }
 
@@ -437,7 +437,8 @@ TEST(Contour, SlopeEquivalenceMod180) {
     chamfer.x = given(10.0);
     chamfer.z = given(-1.0);
     ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
-    EXPECT_NEAR(contour.block(1).x.value, 9.0, 0.001);
+    // Наклон −15° через (10,−1): на торце z=0 соединение x = 10 − tan15° ≈ 9.732.
+    EXPECT_NEAR(contour.block(1).x.value, 9.7321, 0.001);
     EXPECT_NEAR(contour.block(2).x.value, 10.0, 0.001);
     EXPECT_NEAR(contour.block(2).z.value, -1.0, 0.001);
 }
@@ -818,7 +819,7 @@ TEST(Contour, CascadePinnedEndParallelToAnchorRejectedWithoutMutation) {
     parallelAnchor.kind = ElementKind::Line;
     parallelAnchor.x = given(12.5);
     parallelAnchor.z = given(-58.0);
-    parallelAnchor.line.a1 = given(0.0);
+    parallelAnchor.line.a1 = given(90.0);  // пин z=−58 параллелен z=−2
     EXPECT_EQ(contour.append(parallelAnchor), AppendResult::UnresolvedPrevious);
     EXPECT_EQ(contour.size(), 3u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
@@ -888,9 +889,12 @@ TEST(Contour, CascadeFreeRigidClosedByPin) {
     EXPECT_NEAR(contour.startOf(3).z, -3.0, 0.001);
 }
 
-TEST(Contour, CascadeNonAnchorUnresolved) {
-    // «Координата вдоль направления» (a1=0 + заданный Z) — не ограничение,
-    // якоря нет: хвост не закрывается — TailUnresolved, хвост не тронут.
+TEST(Contour, CascadeCoordAlongDirectionIsMember) {
+    // D-033: «направление + координата конца вдоль движения» (a1=0 + Z=−10)
+    // — участник хвоста PinnedEnd: конец закреплён по направлению движения,
+    // хвост ждёт настоящего якоря. Прежняя трактовка «не ограничение →
+    // TailUnresolved» относилась к ЯКОРЮ и заменена D-033 (координата вдоль
+    // движения закрепляет конец участника, а не служит ограничением якоря).
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -906,14 +910,15 @@ TEST(Contour, CascadeNonAnchorUnresolved) {
     rigid.line.length = given(3.0);
     ASSERT_EQ(contour.append(rigid), AppendResult::Ok);
 
-    Element anchor;
-    anchor.kind = ElementKind::Line;
-    anchor.line.a1 = given(0.0);
-    anchor.z = given(-10.0);  // координата вдоль направления — не ограничение
-    EXPECT_EQ(contour.append(anchor), AppendResult::TailUnresolved);
-    EXPECT_EQ(contour.size(), 3u);
+    Element pinned;
+    pinned.kind = ElementKind::Line;
+    pinned.line.a1 = given(0.0);
+    pinned.z = given(-10.0);  // конец на z=−10, движение вдоль Z
+    EXPECT_EQ(contour.append(pinned), AppendResult::Ok);
+    EXPECT_EQ(contour.size(), 4u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Underdetermined);
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+    EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
 }
 
 TEST(Contour, NegativeXAllowed) {
