@@ -20,6 +20,6 @@
 - [Проверочные примеры](docs/examples.md)
 - [Чек-лист приёмки приложения](docs/OWNER_CHECKLIST.md)
 - [Технические заметки по Sinumerik/SinuTrain](docs/SINUMERIK_RESEARCH.md)
-- [Инженерные стандарты](vendor/engineering-standard/standards/README.md) — локальная копия, исключённая из Git.
+- [Инженерные стандарты](https://github.com/fvhcookie-bit/engineering-standard)
 
 Документы ведутся простым языком. Технические термины поясняются при необходимости.
