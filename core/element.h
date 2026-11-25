@@ -38,13 +38,24 @@ struct ArcInput {
 // Поля line и arc значимы только для соответствующего вида блока. Для Point
 // они не заполняются, а radius не значим. Радиус дуги одновременно может быть
 // входом и результатом решения.
+enum class TransitionKind { None, Chamfer, Round };
+struct Transition {
+    TransitionKind kind = TransitionKind::None;
+    double size = 0;
+    int approach = 0;  // 0: +Z, 1: +X, 2: -Z, 3: -X
+};
+
 struct Element {
+    Transition transition;
+    bool tangentToPrevious = false;
     ElementKind kind = ElementKind::Point;
     Field x;         // конечная точка P2, X
     Field z;         // конечная точка P2, Z
     Field radius;    // радиус дуги (вход и результат)
     LineInput line;  // значимо для Line
-    ArcInput arc;    // значимо для Arc
+    Field deltaX;    // приращение от начала текущего блока
+    Field deltaZ;
+    ArcInput arc;  // значимо для Arc
 };
 
 // Блок решён, если обе координаты P2 имеют значение. Состояние Computed,

@@ -6,6 +6,7 @@
 #include "arc_solver.h"
 #include "intersection.h"
 #include "line_solver.h"
+#include "output.h"
 
 #include <cmath>
 #include <optional>
@@ -70,7 +71,7 @@ Carrier carrierOfPrevious(const Element &block, Point start, double previousAngl
                  ? nearlyEqual(std::abs(std::sin(toRadians(block.line.a1.value))), 0.0)
                  : nearlyEqual(std::abs(std::cos(toRadians(block.line.a1.value))), 0.0));
         const bool oneCoordLine = oneCoordinate && noOtherConstraints && angleMatchesCarrier;
-        if (oneCoordLine) {
+        if (oneCoordLine && !block.tangentToPrevious) {
             carrier.kind = Carrier::Kind::Line;
             if (block.x.hasValue()) {
                 carrier.origin = Point{block.x.value, 0.0};
@@ -135,6 +136,9 @@ Carrier carrierOfNext(const Element &block, double previousAngle) {
 
 // Направление решённой линии в её конечной точке (рад).
 double solvedLineAngle(const Element &block, Point start, double previousAngle, Point end) {
+    if (start.x != end.x || start.z != end.z) {
+        return std::atan2(end.x - start.x, end.z - start.z);
+    }
     double angle = 0.0;
     if (lineAngleOf(block, previousAngle, angle)) {
         return angle;
@@ -150,6 +154,89 @@ double solvedArcAngle(const Element &block, Point center, Point end) {
     const double quarter = kPi / 2.0;
     return block.arc.direction == ArcDirection::CounterClockwise ? radial + quarter
                                                                  : radial - quarter;
+}
+
+// A10/K1: нормаль к направлению движения указывает от стыка к центру.
+Point centerNormal(Point unit, ArcDirection direction) {
+    return direction == ArcDirection::Clockwise ? Point{-unit.z, unit.x} : Point{unit.z, -unit.x};
+}
+
+std::optional<Point> endDirection(const Element &b, Point start) {
+    Point v{b.x.value - start.x, b.z.value - start.z};
+    if (b.kind == ElementKind::Point)
+        return std::nullopt;
+    if (b.kind == ElementKind::Arc) {
+        if (!b.arc.i.hasValue() || !b.arc.k.hasValue())
+            return std::nullopt;
+        v = centerNormal({b.x.value - b.arc.i.value, b.z.value - b.arc.k.value}, b.arc.direction);
+    }
+    const double length = std::hypot(v.x, v.z);
+    if (length <= kStorageTolerance)
+        return std::nullopt;
+    return Point{v.x / length, v.z / length};
+}
+
+bool constrainField(Field &field, double value) {
+    if (!std::isfinite(value))
+        return false;
+    if (field.hasValue())
+        return nearlyEqual(field.value, value);
+    field = {value, FieldState::Computed};
+    return true;
+}
+
+// Вдоль касательной допустимо только положительное перемещение.
+// Проекция на координату с нулевой компонентой проверяется без деления.
+bool projectDistance(double delta, double component, Field &distance) {
+    if (distance.hasValue())
+        return nearlyEqual(delta, distance.value * component);
+    if (std::abs(component) < 1e-12)
+        return nearlyEqual(delta, 0.0);
+    return constrainField(distance, delta / component);
+}
+
+bool constrainJoint(Element &b, Point start, Point unit, double previousAngle) {
+    if (b.kind == ElementKind::Line) {
+        double angle = 0;
+        if (b.line.a1.hasValue() || b.line.a2.hasValue()) {
+            if (!lineAngleOf(b, previousAngle, angle) ||
+                !nearlyEqual(unit.x * std::cos(angle) - unit.z * std::sin(angle), 0.0))
+                return false;
+        } else {
+            b.line.a1 = {std::atan2(unit.x, unit.z) * 180.0 / kPi, FieldState::Computed};
+        }
+        Field travel = b.line.length;
+        if ((b.x.hasValue() && !projectDistance(b.x.value - start.x, unit.x, travel)) ||
+            (b.z.hasValue() && !projectDistance(b.z.value - start.z, unit.z, travel)))
+            return false;
+        if (!travel.hasValue())
+            return true;
+        return travel.value > kStorageTolerance &&
+               constrainField(b.x, start.x + travel.value * unit.x) &&
+               constrainField(b.z, start.z + travel.value * unit.z);
+    }
+    if (b.kind != ElementKind::Arc)
+        return false;
+    const Point n = centerNormal(unit, b.arc.direction);
+    Field radius = b.radius;
+    if ((b.arc.i.hasValue() && !projectDistance(b.arc.i.value - start.x, n.x, radius)) ||
+        (b.arc.k.hasValue() && !projectDistance(b.arc.k.value - start.z, n.z, radius)))
+        return false;
+    if (!radius.hasValue() && b.x.hasValue() && b.z.hasValue()) {
+        const double dx = b.x.value - start.x, dz = b.z.value - start.z;
+        const double projection = dx * n.x + dz * n.z;
+        if (std::hypot(dx, dz) > kStorageTolerance) {
+            if (projection <= 0)
+                return false;
+            radius = {(dx * dx + dz * dz) / (2 * projection), FieldState::Computed};
+        }
+    }
+    if (!radius.hasValue())
+        return true;
+    b.radius = radius;
+    return radius.value > kStorageTolerance &&
+           constrainField(b.arc.i, start.x + radius.value * n.x) &&
+           constrainField(b.arc.k, start.z + radius.value * n.z);
 }
 
 // Записывает найденную конечную точку в блок: x/z со статусом Computed.
@@ -277,12 +364,96 @@ AnchorPin anchorPinOf(const Element &block, double previousAngle) {
 
 // --- Диспетчер добавления блока ---
 
-AppendResult Contour::append(const Element &block) {
+bool Contour::validSolvedJoints() const {
+    for (std::size_t i = 1; i < blocks_.size(); ++i) {
+        Element b = blocks_.at(i);
+        if (!b.tangentToPrevious || states_.at(i).status != SolveStatus::Solved)
+            continue;
+        auto unit = endDirection(blocks_.at(i - 1), startOf(i - 1));
+        if (!unit || !constrainJoint(b, startOf(i), *unit, states_.at(i - 1).angle))
+            return false;
+    }
+    return true;
+}
+
+AppendResult Contour::append(const Element &input) {
+    const auto t = input.transition;
+    if (!hasTransitions_ && t.kind == TransitionKind::None)
+        return appendChecked(input);
+    if (t.kind != TransitionKind::None &&
+        (input.kind == ElementKind::Arc || !std::isfinite(t.size) || t.size <= 0 ||
+         t.approach < 0 || t.approach > 3))
+        return AppendResult::InvalidTransition;
+    if (!blocks_.empty() && blocks_.back().transition.kind != TransitionKind::None &&
+        input.kind != ElementKind::Line)
+        return AppendResult::InvalidTransition;
+    Contour trial = *this;
+    auto result = trial.appendChecked(input);
+    if (result != AppendResult::Ok && result != AppendResult::Ambiguous)
+        return result;
+    if (!buildProfile(trial))
+        return AppendResult::InvalidTransition;
+    trial.hasTransitions_ =
+        hasTransitions_ || (result == AppendResult::Ok && t.kind != TransitionKind::None);
+    *this = std::move(trial);
+    return result;
+}
+
+AppendResult Contour::appendChecked(const Element &input) {
+    if (!states_.empty() && states_.back().status != SolveStatus::Solved) {
+        const auto span = tailSpanOf();
+        for (std::size_t i = span.start; i < blocks_.size(); ++i) {
+            if (!blocks_.at(i).tangentToPrevious)
+                continue;
+            Contour trial = *this;
+            const auto result = trial.appendInput(input);
+            if (!trial.validSolvedJoints())
+                return AppendResult::Contradiction;
+            if (result == AppendResult::Ok || result == AppendResult::Ambiguous)
+                *this = std::move(trial);
+            return result;
+        }
+    }
+    return appendInput(input);
+}
+
+AppendResult Contour::appendInput(const Element &input) {
+    if (!input.deltaX.hasValue() && !input.deltaZ.hasValue())
+        return appendBlock(input);
+    if (blocks_.empty())
+        return AppendResult::Empty;
+    Element block = input;
+    const Element &previous = blocks_.back();
+    auto resolveKnown = [](Field &coordinate, Field &increment, const Field &base) {
+        if (increment.hasValue() && base.hasValue()) {
+            coordinate = {base.value + increment.value, FieldState::Given};
+            increment = {};
+        }
+    };
+    resolveKnown(block.x, block.deltaX, previous.x);
+    resolveKnown(block.z, block.deltaZ, previous.z);
+    const auto result = appendBlock(block);
+    if (result == AppendResult::Ok) {
+        states_.back().inputDeltaX = input.deltaX;
+        states_.back().inputDeltaZ = input.deltaZ;
+    }
+    return result;
+}
+
+AppendResult Contour::appendBlock(const Element &block) {
     // Шаг 0: пустой контур — первый блок обязан быть точкой с координатами.
+    if (block.tangentToPrevious && (blocks_.empty() || blocks_.back().kind == ElementKind::Point ||
+                                    block.kind == ElementKind::Point))
+        return AppendResult::Contradiction;
+    if (block.tangentToPrevious && states_.back().status != SolveStatus::Solved)
+        return AppendResult::UnresolvedPrevious;
     if (blocks_.empty()) {
         return appendFirstPoint(block);
     }
 
+    const bool relative = block.deltaX.hasValue() || block.deltaZ.hasValue();
+    if (!tailChoices_.empty())
+        return AppendResult::Ambiguous;
     if (states_.back().status != SolveStatus::Solved) {
         // Пополнение хвоста (D-031): направленная линия без конца ложится
         // в хвост со статусом «мало данных» и неизвестным началом; при
@@ -297,6 +468,8 @@ AppendResult Contour::append(const Element &block) {
         // Каскад закрытия хвоста (D-031): хвост структурный (2+ участников) —
         // пробуем закрыть его якорем. Хвост из одного блока и особые случаи
         // обслуживает доопределение одного шага ниже.
+        if (relative)
+            return AppendResult::TailUnresolved;
         const std::optional<AppendResult> closed = tryCloseTailByAnchor(block);
         if (closed.has_value()) {
             return closed.value();
@@ -370,7 +543,7 @@ bool Contour::appendTailMember(const Element &block, AppendResult &failure) {
     }
     const std::optional<Contour::TailItem> newItem = tailItemOf(block, runAngle);
     if (!newItem.has_value() || newItem.value().degenerateCoord) {
-        // Не участник: явный конец, дуга, якорь-поверхность D-031c
+        // Не участник: явный конец, дуга, якорь-прямая D-031c
         // (вырожденная координата вдоль движения) — путь якоря/шага 2.
         return false;
     }
@@ -413,7 +586,64 @@ std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor)
         // заглушки; отказ на этом месте — шаг 3 плана фиксов).
         return std::nullopt;
     }
-    const std::vector<TailItem> &tail = assembled.value();
+    auto tail = *assembled;
+    std::vector<std::size_t> rigid;
+    for (std::size_t i = 0; i < tail.size(); ++i) {
+        const Element &source = blocks_.at(span.start + i);
+        if (tail.at(i).role == TailRole::Rigid && !source.deltaX.hasValue() &&
+            !source.deltaZ.hasValue())
+            rigid.push_back(i);
+    }
+    if (rigid.empty())
+        return closeOrientedTail(anchor, span, tail);
+    if (!tailChoices_.empty())
+        return AppendResult::Ambiguous;
+    std::vector<Contour> choices;
+    std::vector<Point> ends;
+    std::vector<bool> reversed(rigid.size(), false);
+    AppendResult failure = AppendResult::UnresolvedPrevious;
+    for (;;) {
+        for (std::size_t i = 0; i < rigid.size(); ++i) {
+            const auto k = rigid.at(i);
+            tail.at(k).angle = assembled->at(k).angle + (reversed.at(i) ? kPi : 0.0);
+        }
+        Contour candidate = *this;
+        const auto result = candidate.closeOrientedTail(anchor, span, tail);
+        if (result == AppendResult::Ok && !candidate.validSolvedJoints()) {
+            failure = AppendResult::Contradiction;
+        } else if (result == AppendResult::Ok) {
+            ends.push_back(candidate.solvedEndOf(blocks_.size() - 1));
+            choices.push_back(std::move(candidate));
+        } else {
+            failure = result;
+            if (result == AppendResult::TailUnresolved)
+                return result;
+        }
+        std::size_t i = 0;
+        while (i < reversed.size() && reversed.at(i))
+            reversed.at(i++) = false;
+        if (i == reversed.size())
+            break;
+        reversed.at(i) = true;
+    }
+    if (choices.empty())
+        return failure;
+    if (choices.size() == 1) {
+        *this = std::move(choices.front());
+        return AppendResult::Ok;
+    }
+    for (auto &choice : choices) {
+        choice.blocks_.pop_back();
+        choice.states_.pop_back();
+    }
+    states_.back().status = SolveStatus::Multiple;
+    states_.back().alternatives = std::move(ends);
+    tailChoices_ = std::move(choices);
+    return AppendResult::Ambiguous;
+}
+
+AppendResult Contour::closeOrientedTail(const Element &anchor, const TailSpan &span,
+                                        const std::vector<TailItem> &tail) {
 
     // Правило закрытия: свободных участников — не более одного и только
     // первым (участник после свободного не разрешается: его ограничение
@@ -549,9 +779,10 @@ std::optional<AppendResult> Contour::tryCloseTailByAnchor(const Element &anchor)
     const Point tailEnd = recalcTail(span, tail, *connection, resolvedEnds);
 
     // Якорь решается от конца хвоста обычным порядком (шаг 4).
+    states_.back().closesTail = true;
     const AppendResult anchorResult = appendSolvedFrom(tailEnd, anchor);
     if (anchorResult == AppendResult::Ok && anchor.kind == ElementKind::Line &&
-        !anchor.line.length.hasValue()) {
+        states_.back().status == SolveStatus::Solved && !anchor.line.length.hasValue()) {
         // D-031a: длина якоря «явный конец + направление» — расстояние от
         // соединения (конца хвоста) до конца якоря, статус Computed.
         Element &added = blocks_.back();
@@ -600,13 +831,18 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
         }
         const LineContext context{previousStart, previousAngle};
         const SolveResult result = solveLine(solved, context);
+        if (result.status == SolveStatus::Multiple) {
+            states_.back().alternatives = result.solutions;
+            states_.back().status = SolveStatus::Multiple;
+            failure = AppendResult::Ambiguous;
+            return std::nullopt;
+        }
         if (result.status != SolveStatus::Solved) {
             failure = AppendResult::UnresolvedPrevious;
             return std::nullopt;
         }
         setComputedEnd(solved, result.end);
-        double angle = 0.0;
-        lineAngleOf(solved, previousAngle, angle);
+        const double angle = solvedLineAngle(solved, previousStart, previousAngle, result.end);
         previous = solved;
         states_.back().status = SolveStatus::Solved;
         states_.back().angle = angle;
@@ -764,9 +1000,19 @@ std::optional<Point> Contour::resolvePreviousByNew(const Element &block, AppendR
 // допустимо (блок ждёт доопределения). Противоречие — блок не добавляется.
 AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
     Element appended = block;
+    if (block.deltaX.hasValue())
+        appended.x = {start.x + block.deltaX.value, FieldState::Computed};
+    if (block.deltaZ.hasValue())
+        appended.z = {start.z + block.deltaZ.value, FieldState::Computed};
+    if (appended.tangentToPrevious) {
+        const auto direction = endDirection(blocks_.back(), startOf(blocks_.size() - 1));
+        if (!direction || !constrainJoint(appended, start, *direction, states_.back().angle))
+            return AppendResult::Contradiction;
+    }
     SolveStatus status = SolveStatus::Underdetermined;
     double angle = 0.0;
     std::vector<Point> solutions;  // кандидаты Multiple (этап 1 плана 2026-11-22)
+    std::vector<Point> centerSolutions;
     if (appended.kind == ElementKind::Point) {
         if (!appended.x.hasValue() || !appended.z.hasValue()) {
             return AppendResult::Empty;
@@ -870,8 +1116,18 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
         const SolveResult result = solveArc(appended, context);
         status = result.status;
         solutions = result.solutions;
+        centerSolutions = result.centerSolutions;
+        if (status == SolveStatus::Multiple && centerSolutions.empty() &&
+            !appended.radius.hasValue())
+            appended.radius = {result.radius, FieldState::Computed};
         if (status == SolveStatus::Solved) {
             setComputedEnd(appended, result.end);
+            if (!appended.arc.i.hasValue()) {
+                appended.arc.i = Field{result.center.x, FieldState::Computed};
+            }
+            if (!appended.arc.k.hasValue()) {
+                appended.arc.k = Field{result.center.z, FieldState::Computed};
+            }
             if (!appended.radius.hasValue()) {
                 appended.radius.value = result.radius;
                 appended.radius.state = FieldState::Computed;
@@ -890,6 +1146,11 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
     state.angle = status == SolveStatus::Solved ? angle : 0.0;
     if (status == SolveStatus::Multiple) {
         state.alternatives = solutions;  // кандидаты хранятся (этап 1 плана)
+        if (appended.kind == ElementKind::Arc) {
+            // Multiple с двумя центрами: точки конца уже заданы и не меняются.
+            // Старый API alternatives по-прежнему описывает точки конца.
+            state.arcCenterAlternatives = centerSolutions;
+        }
     }
     // Участник хвоста (D-031/D-033): «только направление» и носитель
     // (одна координата, вырожденная относительно угла — D-032.1/D-033;
@@ -901,7 +1162,7 @@ AppendResult Contour::appendSolvedFrom(Point start, const Element &block) {
             !appended.line.length.hasValue() && !appended.x.hasValue() && !appended.z.hasValue();
         const bool nositel =
             !appended.line.length.hasValue() && (appended.x.hasValue() != appended.z.hasValue());
-        state.tailMember = angleOnly || nositel;
+        state.tailMember = !states_.back().closesTail && (angleOnly || nositel);
     }
     states_.push_back(state);
     return AppendResult::Ok;
@@ -928,6 +1189,22 @@ std::optional<Contour::TailItem> Contour::tailItemOf(const Element &block, doubl
     }
     double angle = 0.0;
     const bool hasAngle = lineAngleOf(block, previousAngle, angle);
+    if (block.deltaX.hasValue() || block.deltaZ.hasValue()) {
+        if (!hasAngle || block.x.hasValue() || block.z.hasValue())
+            return std::nullopt;
+        const double dx = std::sin(angle);
+        const double dz = std::cos(angle);
+        const bool useX = block.deltaX.hasValue() && !nearlyEqual(dx, 0.0);
+        if (!useX && (!block.deltaZ.hasValue() || nearlyEqual(dz, 0.0)))
+            return std::nullopt;
+        const double travel = useX ? block.deltaX.value / dx : block.deltaZ.value / dz;
+        if ((block.deltaX.hasValue() && !nearlyEqual(dx * travel, block.deltaX.value)) ||
+            (block.deltaZ.hasValue() && !nearlyEqual(dz * travel, block.deltaZ.value)) ||
+            (block.line.length.hasValue() &&
+             !nearlyEqual(std::abs(travel), block.line.length.value)))
+            return std::nullopt;
+        return TailItem{TailRole::Rigid, travel < 0.0 ? angle + kPi : angle, std::abs(travel)};
+    }
     if (block.x.hasValue() && block.z.hasValue()) {
         return std::nullopt;  // явный конец — не участник хвоста (якорь или чужой блок)
     }
@@ -1095,13 +1372,30 @@ Point Contour::alternative(std::size_t index, Variant which) const {
 }
 
 bool Contour::resolveAlternative(std::size_t index, Variant which) {
+    if (!hasTransitions_)
+        return applyAlternative(index, which);
+    Contour trial = *this;
+    if (!trial.applyAlternative(index, which) || !buildProfile(trial))
+        return false;
+    *this = std::move(trial);
+    return true;
+}
+
+bool Contour::applyAlternative(std::size_t index, Variant which) {
     if (states_.empty() || index != states_.size() - 1) {
         return false;  // доопределяется только последний блок
     }
     auto &st = states_.at(index);
     const auto whichIndex = static_cast<std::size_t>(which);
+    if (!tailChoices_.empty()) {
+        if (whichIndex >= tailChoices_.size())
+            return false;
+        Contour selected = std::move(tailChoices_.at(whichIndex));
+        *this = std::move(selected);
+        return true;
+    }
     if (st.status != SolveStatus::Multiple || !st.start.has_value() ||
-        whichIndex >= st.alternatives.size()) {
+        !st.arcCenterAlternatives.empty() || whichIndex >= st.alternatives.size()) {
         return false;
     }
     const Point end = st.alternatives.at(whichIndex);
@@ -1125,7 +1419,55 @@ bool Contour::resolveAlternative(std::size_t index, Variant which) {
     return true;
 }
 
+std::size_t Contour::arcCenterAlternativeCount(std::size_t index) const {
+    if (index >= states_.size())
+        return 0;
+    return states_.at(index).arcCenterAlternatives.size();
+}
+
+Point Contour::arcCenterAlternative(std::size_t index, Variant which) const {
+    if (index >= states_.size())
+        return Point{0.0, 0.0};
+    const auto &centers = states_.at(index).arcCenterAlternatives;
+    const auto whichIndex = static_cast<std::size_t>(which);
+    return whichIndex < centers.size() ? centers.at(whichIndex) : Point{0.0, 0.0};
+}
+
+bool Contour::resolveArcCenterAlternative(std::size_t index, Variant which) {
+    if (!hasTransitions_)
+        return applyArcCenter(index, which);
+    Contour trial = *this;
+    if (!trial.applyArcCenter(index, which) || !buildProfile(trial))
+        return false;
+    *this = std::move(trial);
+    return true;
+}
+
+bool Contour::applyArcCenter(std::size_t index, Variant which) {
+    if (states_.empty() || index != states_.size() - 1)
+        return false;
+    auto &st = states_.at(index);
+    const auto whichIndex = static_cast<std::size_t>(which);
+    if (st.status != SolveStatus::Multiple || !st.start.has_value() ||
+        whichIndex >= st.arcCenterAlternatives.size())
+        return false;
+    Element &b = blocks_.at(index);
+    const Point center = st.arcCenterAlternatives.at(whichIndex);
+    // Заданные координаты уже учтены при выборе кандидатов. Заполняем пустые.
+    if (!b.arc.i.hasValue())
+        b.arc.i = Field{center.x, FieldState::Computed};
+    if (!b.arc.k.hasValue())
+        b.arc.k = Field{center.z, FieldState::Computed};
+    const Point end{b.x.value, b.z.value};
+    st.angle = solvedArcAngle(b, center, end);
+    st.status = SolveStatus::Solved;
+    st.arcCenterAlternatives.clear();
+    return true;
+}
+
 Element Contour::blockGiven(std::size_t index) const {
+    if (index >= size())
+        return {};
     Element given = block(index);
     const auto keepGiven = [](Field &field) {
         if (field.state == FieldState::Computed) {
@@ -1134,6 +1476,12 @@ Element Contour::blockGiven(std::size_t index) const {
     };
     keepGiven(given.x);
     keepGiven(given.z);
+    given.deltaX = states_.at(index).inputDeltaX;
+    given.deltaZ = states_.at(index).inputDeltaZ;
+    if (given.deltaX.hasValue())
+        given.x = {};
+    if (given.deltaZ.hasValue())
+        given.z = {};
     keepGiven(given.radius);
     keepGiven(given.line.length);
     keepGiven(given.line.a1);

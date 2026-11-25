@@ -6,3 +6,6 @@ app/ContoursApp/obj/
 
 # Внутренние документы (не для GitHub): аудиты и промпты
 audits/
+
+/app/ContoursAndroid/bin/
+/app/ContoursAndroid/obj/

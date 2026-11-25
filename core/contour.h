@@ -19,7 +19,8 @@ enum class AppendResult {
     Ambiguous,           // предыдущий доопределился до двух вариантов — выбор за пользователем
     UnresolvedPrevious,  // предыдущий не доопределился — новый блок НЕ добавлен
     Contradiction,       // новый блок противоречив — НЕ добавлен
-    TailUnresolved,      // хвост неструктурный или нечему закрывать (D-031) — НЕ добавлен
+    InvalidTransition = 6,
+    TailUnresolved = 5,  // хвост неструктурный или нечему закрывать (D-031) — НЕ добавлен
 };
 
 // Контур на единой модели блока. Хранит блоки и состояние каждого блока
@@ -49,6 +50,9 @@ public:
 
     // Число кандидатов Multiple-блока index (0..2). Вне диапазона → 0.
     std::size_t alternativeCount(std::size_t index) const;
+    std::size_t arcCenterAlternativeCount(std::size_t index) const;
+    Point arcCenterAlternative(std::size_t index, Variant which) const;
+    bool resolveArcCenterAlternative(std::size_t index, Variant which);
 
     // Кандидат which (0/1) Multiple-блока index. Вне диапазона → {0,0}.
     Point alternative(std::size_t index, Variant which) const;
@@ -80,13 +84,17 @@ private:
         double angle = 0.0;  // направление решённого блока (рад), для a2 следующего
         // Блок добавлен УЧАСТНИКОМ хвоста (appendTailMember). Якорь и решённые
         // блоки — не участники: пополнение хвоста за ними запрещено (З1, S14).
-        // Различает носитель-участник (D-032.1/D-033) и якорь-поверхность
+        // Различает носитель-участник (D-032.1/D-033) и якорь-прямую
         // (D-031c) — по форме ввода они одинаковы.
         bool tailMember = false;
+        bool closesTail = false;
+        Field inputDeltaX;
+        Field inputDeltaZ;
         // Кандидаты Multiple-блока (до двух точек; выбор через
         // resolveAlternative). Заполняются решателем, терялись до этапа 1
         // плана 2026-11-22 — выбор из двух решений был невозможен.
         std::vector<Point> alternatives;
+        std::vector<Point> arcCenterAlternatives;
     };
 
     // --- Модель хвоста (D-031, D-033). ---
@@ -107,7 +115,7 @@ private:
         double coordValue = 0.0;  // для PinnedEnd: координата конца
         bool coordIsX = false;    // для PinnedEnd: true — координата X, false — Z
         // Вырожденная координата (вдоль движения): новый блок с ней — не
-        // участник, а якорь-поверхность D-031c (например, a1=180 + X=50).
+        // участник, а якорь-прямая D-031c (например, a1=180 + X=50).
         // Для ХРАНИМЫХ носителей (D-032.1: координата = текущей позиции)
         // вырожденность допустима — участник.
         bool degenerateCoord = false;
@@ -122,6 +130,13 @@ private:
     // --- Шаги добавления блока (диспетчер — в append). ---
 
     // Шаг 0: первый блок контура — точка с координатами; иначе отказ Empty.
+    bool hasTransitions_ = false;
+    AppendResult appendChecked(const Element &input);
+    bool applyAlternative(std::size_t index, Variant which);
+    bool applyArcCenter(std::size_t index, Variant which);
+    AppendResult appendInput(const Element &block);
+    bool validSolvedJoints() const;
+    AppendResult appendBlock(const Element &block);
     AppendResult appendFirstPoint(const Element &block);
 
     // Пополнение хвоста (D-031): направленная линия без явного конца
@@ -173,6 +188,9 @@ private:
     Point recalcTail(const TailSpan &span, const std::vector<TailItem> &tail, Point connection,
                      const std::vector<std::optional<Point>> &resolvedEnds);
 
+    AppendResult closeOrientedTail(const Element &anchor, const TailSpan &span,
+                                   const std::vector<TailItem> &tail);
+    std::vector<Contour> tailChoices_;
     std::vector<Element> blocks_;     // блоки цепочки
     std::vector<BlockState> states_;  // состояние блоков, параллельно blocks_
 };

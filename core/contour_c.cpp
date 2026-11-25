@@ -23,6 +23,14 @@ contour::Element fromC(CCBlock block) {
     element.kind = static_cast<contour::ElementKind>(block.kind);
     element.x = fromC(block.x);
     element.z = fromC(block.z);
+    if (block.x.state == CC_FIELD_INCREMENT) {
+        element.deltaX = {block.x.value, contour::FieldState::Given};
+        element.x = {};
+    }
+    if (block.z.state == CC_FIELD_INCREMENT) {
+        element.deltaZ = {block.z.value, contour::FieldState::Given};
+        element.z = {};
+    }
     element.radius = fromC(block.radius);
     element.line.length = fromC(block.line.length);
     element.line.a1 = fromC(block.line.a1);
@@ -46,6 +54,10 @@ CCBlock toC(contour::Element element) {
     block.kind = static_cast<int>(element.kind);
     block.x = toC(element.x);
     block.z = toC(element.z);
+    if (!element.x.hasValue() && element.deltaX.hasValue())
+        block.x = {element.deltaX.value, CC_FIELD_INCREMENT};
+    if (!element.z.hasValue() && element.deltaZ.hasValue())
+        block.z = {element.deltaZ.value, CC_FIELD_INCREMENT};
     block.radius = toC(element.radius);
     block.line.length = toC(element.line.length);
     block.line.a1 = toC(element.line.a1);
@@ -92,6 +104,76 @@ int contour_append(ContourC *handle, const CCBlock *block) {
         return -1;
     }
     return appendToC(handle->contour.append(fromC(*block)));
+}
+
+int contour_append_joint(ContourC *handle, const CCJointBlock *block) {
+    if (!handle || !block || (block->tangent_to_previous != 0 && block->tangent_to_previous != 1))
+        return -1;
+    auto element = fromC(block->block);
+    element.tangentToPrevious = block->tangent_to_previous != 0;
+    return appendToC(handle->contour.append(element));
+}
+
+CCJointBlock contour_joint_block(ContourC *handle, int index) {
+    return {contour_block(handle, index),
+            handle && index >= 0 &&
+                    handle->contour.block(static_cast<std::size_t>(index)).tangentToPrevious
+                ? 1
+                : 0};
+}
+
+CCJointBlock contour_joint_block_given(ContourC *handle, int index) {
+    auto result = contour_joint_block(handle, index);
+    result.block = contour_block_given(handle, index);
+    return result;
+}
+
+int contour_append_transition(ContourC *handle, const CCTransitionBlock *input) {
+    if (!handle || !input || input->transition < 0 || input->transition > 2 ||
+        (input->tangent_to_previous != 0 && input->tangent_to_previous != 1))
+        return -1;
+    auto b = fromC(input->block);
+    b.tangentToPrevious = input->tangent_to_previous != 0;
+    b.transition = {static_cast<contour::TransitionKind>(input->transition), input->size,
+                    input->approach};
+    return appendToC(handle->contour.append(b));
+}
+
+CCTransitionBlock contour_transition_block(ContourC *handle, int index) {
+    if (!handle || index < 0)
+        return {};
+    auto b = handle->contour.block(static_cast<std::size_t>(index));
+    return {toC(b), b.tangentToPrevious ? 1 : 0, static_cast<int>(b.transition.kind),
+            b.transition.size, b.transition.approach};
+}
+CCTransitionBlock contour_transition_block_given(ContourC *handle, int index) {
+    auto b = contour_transition_block(handle, index);
+    b.block = contour_block_given(handle, index);
+    return b;
+}
+int contour_profile(ContourC *handle, CCProfilePart *parts, int capacity) {
+    if (!handle || capacity < 0)
+        return -1;
+    const auto profile = contour::buildProfile(handle->contour);
+    if (!profile)
+        return -1;
+    const int count = static_cast<int>(profile->size());
+    if (!parts)
+        return count;
+    if (capacity < count)
+        return -1;
+    std::vector<CCProfilePart> converted;
+    for (const auto &p : *profile)
+        converted.push_back({{p.start.x, p.start.z},
+                             {p.end.x, p.end.z},
+                             {p.arc.i.value, p.arc.k.value},
+                             p.radius,
+                             static_cast<int>(p.kind),
+                             static_cast<int>(p.arc.direction),
+                             static_cast<int>(p.source)});
+    if (count > 0)
+        std::memcpy(parts, converted.data(), converted.size() * sizeof(CCProfilePart));
+    return count;
 }
 
 int contour_size(ContourC *handle) {
@@ -158,6 +240,30 @@ int contour_resolve_alternative(ContourC *handle, int index, int which) {
     return handle->contour.resolveAlternative(
                static_cast<std::size_t>(index),
                static_cast<contour::Contour::Variant>(static_cast<std::size_t>(which)))
+               ? 0
+               : -1;
+}
+
+int contour_arc_center_alternative_count(ContourC *handle, int index) {
+    if (handle == nullptr || index < 0)
+        return -1;
+    return static_cast<int>(
+        handle->contour.arcCenterAlternativeCount(static_cast<std::size_t>(index)));
+}
+
+CCArcCenter contour_arc_center_alternative(ContourC *handle, int index, int which) {
+    if (handle == nullptr || index < 0 || which < 0)
+        return CCArcCenter{0.0, 0.0};
+    const contour::Point center = handle->contour.arcCenterAlternative(
+        static_cast<std::size_t>(index), static_cast<contour::Contour::Variant>(which));
+    return CCArcCenter{center.x, center.z};
+}
+
+int contour_resolve_arc_center_alternative(ContourC *handle, int index, int which) {
+    if (handle == nullptr || index < 0 || which < 0)
+        return -1;
+    return handle->contour.resolveArcCenterAlternative(
+               static_cast<std::size_t>(index), static_cast<contour::Contour::Variant>(which))
                ? 0
                : -1;
 }

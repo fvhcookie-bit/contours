@@ -132,6 +132,30 @@ TEST(ContourC, AlternativeResolveAndBlockGiven) {
     contour_destroy(handle);
 }
 
+TEST(ContourC, ArcCenterAlternativesUseAdditiveApi) {
+    ContourC *handle = contour_create();
+    ASSERT_NE(handle, nullptr);
+    CCBlock start = point(0.0, 0.0);
+    ASSERT_EQ(contour_append(handle, &start), CC_APPEND_OK);
+    CCBlock arc = arcTo(6.0, 0.0, 5.0);
+    ASSERT_EQ(contour_append(handle, &arc), CC_APPEND_OK);
+    EXPECT_EQ(contour_alternative_count(handle, 1), 0);
+    ASSERT_EQ(contour_arc_center_alternative_count(handle, 1), 2);
+    const CCArcCenter first = contour_arc_center_alternative(handle, 1, 0);
+    const CCArcCenter second = contour_arc_center_alternative(handle, 1, 1);
+    EXPECT_NEAR(first.i, 3.0, 0.001);
+    EXPECT_NEAR(first.k, 4.0, 0.001);
+    EXPECT_NEAR(second.k, -4.0, 0.001);
+    EXPECT_EQ(contour_resolve_arc_center_alternative(handle, 1, 1), 0);
+    const CCBlock solved = contour_block(handle, 1);
+    EXPECT_EQ(solved.x.state, CC_FIELD_GIVEN);
+    EXPECT_EQ(solved.z.state, CC_FIELD_GIVEN);
+    EXPECT_EQ(solved.arc.i.state, CC_FIELD_COMPUTED);
+    EXPECT_EQ(solved.arc.k.state, CC_FIELD_COMPUTED);
+    EXPECT_EQ(contour_alternative_count(handle, 1), 0);
+    contour_destroy(handle);
+}
+
 TEST(ContourC, OutputBufferTwoPhase) {
     ContourC *handle = contour_create();
     const CCBlock first = point(40.0, 0.0);
@@ -159,6 +183,8 @@ TEST(ContourC, UnderdeterminedThenComputedVisible) {
     CCBlock angleOnly{};
     angleOnly.kind = CC_KIND_LINE;
     angleOnly.line.a1 = given(30.0);
+    ASSERT_EQ(contour_append(handle, &angleOnly), CC_APPEND_AMBIGUOUS);
+    ASSERT_EQ(contour_resolve_alternative(handle, 1, 0), 0);
     ASSERT_EQ(contour_append(handle, &angleOnly), CC_APPEND_OK);
     const CCBlock computed = contour_block(handle, 1);
     EXPECT_EQ(contour_status(handle, 1), CC_STATUS_SOLVED);
@@ -262,5 +288,22 @@ TEST(ContourC, TailUnresolvedResultThroughCAbi) {
     EXPECT_EQ(contour_size(handle), 2);
     EXPECT_EQ(contour_status(handle, 1), CC_STATUS_UNDERDETERMINED);
 
+    contour_destroy(handle);
+}
+TEST(ContourC, TangencyCoexistsWithOriginalBlockApi) {
+    ContourC *handle = contour_create();
+    auto start = point(0, 0);
+    auto approach = lineToEnd(8, 0);
+    ASSERT_EQ(contour_append(handle, &start), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(handle, &approach), CC_APPEND_OK);
+    CCJointBlock arc{};
+    arc.block.kind = CC_KIND_ARC;
+    arc.block.arc.direction = CC_DIR_CCW;
+    arc.block.radius = given(2);
+    arc.tangent_to_previous = 1;
+    ASSERT_EQ(contour_append_joint(handle, &arc), CC_APPEND_OK);
+    EXPECT_EQ(contour_joint_block_given(handle, 2).tangent_to_previous, 1);
+    EXPECT_EQ(contour_joint_block_given(handle, 2).block.arc.k.state, CC_FIELD_UNSET);
+    EXPECT_NEAR(contour_block(handle, 2).arc.k.value, -2, 1e-8);
     contour_destroy(handle);
 }

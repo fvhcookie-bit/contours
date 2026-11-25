@@ -133,9 +133,84 @@ TEST(Output, NumberFormatting) {
     line.line.length = given(20.0);
     line.line.a1 = given(30.0);
     ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    ASSERT_EQ(contour.alternativeCount(1), 2u);
+    ASSERT_TRUE(contour.resolveAlternative(1, Contour::Variant{0}));
 
     const auto output = formatContour(contour);
     ASSERT_EQ(output.size(), 2u);
     EXPECT_EQ(output.at(0), "P1 - X10.000 Z0.000");
     EXPECT_EQ(output.at(1), "P2 - X20.000 Z17.321");
+}
+TEST(Output, ChamferUsesIncomingDistanceAndRelativeFortyFiveDegrees) {
+    Contour c;
+    ASSERT_EQ(c.append(point(0, 0)), AppendResult::Ok);
+    auto vertex = lineToEnd(0, 10);
+    vertex.transition = {contour::TransitionKind::Chamfer, 2, 0};
+    ASSERT_EQ(c.append(vertex), AppendResult::Ok);
+    ASSERT_EQ(c.append(lineToEnd(8.660254037844, 15)), AppendResult::Ok);
+    const auto profile = contour::buildProfile(c);
+    ASSERT_TRUE(profile);
+    ASSERT_EQ(profile->size(), 4u);
+    EXPECT_NEAR(profile->at(1).end.z, 8, 1e-8);
+    EXPECT_NEAR(profile->at(2).end.x, 4.732050808, 1e-8);
+    EXPECT_NEAR(profile->at(2).end.z, 12.732050808, 1e-8);
+    EXPECT_EQ(c.size(), 3u);
+    EXPECT_EQ(c.block(1).z.state, FieldState::Given);
+    EXPECT_EQ(c.block(1).z.value, 10);
+    EXPECT_EQ(formatContour(c, 2).at(2), "P3 - X9.464 Z12.732");
+}
+
+TEST(Output, RoundUsesTangentPointsAndPreservesComputedVertex) {
+    for (double sign : {-1.0, 1.0}) {
+        Contour c;
+        ASSERT_EQ(c.append(point(0, 0)), AppendResult::Ok);
+        Element vertex;
+        vertex.kind = ElementKind::Line;
+        vertex.line.a1 = given(0);
+        vertex.z = given(10);
+        vertex.transition = {contour::TransitionKind::Round, 2, 0};
+        ASSERT_EQ(c.append(vertex), AppendResult::Ok);
+        ASSERT_EQ(c.append(lineToEnd(sign * 8.660254037844, 15)), AppendResult::Ok);
+        const auto profile = contour::buildProfile(c);
+        ASSERT_TRUE(profile);
+        ASSERT_EQ(profile->size(), 4u);
+        const auto &arc = profile->at(2);
+        EXPECT_EQ(arc.kind, ElementKind::Arc);
+        EXPECT_NEAR(arc.start.z, 8.84529946, 1e-8);
+        EXPECT_NEAR(arc.end.x, sign, 1e-8);
+        EXPECT_NEAR(arc.end.z, 10.577350269, 1e-8);
+        EXPECT_NEAR(arc.arc.i.value, 2 * sign, 1e-8);
+        EXPECT_EQ(arc.arc.direction, sign > 0 ? contour::ArcDirection::CounterClockwise
+                                              : contour::ArcDirection::Clockwise);
+        EXPECT_EQ(c.block(1).x.state, FieldState::Computed);
+        EXPECT_EQ(c.block(1).x.value, 0);
+    }
+}
+
+TEST(Output, InitialPointApproachAndAdjacentOverlap) {
+    Contour c;
+    auto vertex = point(0, 0);
+    vertex.transition = {contour::TransitionKind::Round, 2, 0};
+    ASSERT_EQ(c.append(vertex), AppendResult::Ok);
+    auto next = lineToEnd(3, 0);
+    next.transition = {contour::TransitionKind::Round, 2, 0};
+    ASSERT_EQ(c.append(next), AppendResult::Ok);
+    auto before = formatContour(c);
+    EXPECT_EQ(c.append(lineToEnd(3, 10)), AppendResult::InvalidTransition);
+    EXPECT_EQ(c.size(), 2u);
+    EXPECT_EQ(formatContour(c), before);
+    ASSERT_EQ(before.size(), 3u);
+    EXPECT_EQ(before.at(0), "P1 - X0.000 Z-2.000");
+    EXPECT_EQ(before.at(1), "R2 - X2.000 Z0.000 R2.000");
+}
+
+TEST(Output, ChamferRejectsParallelAndIntersectionOutsideOutgoingSegment) {
+    Contour c;
+    ASSERT_EQ(c.append(point(0, 0)), AppendResult::Ok);
+    auto vertex = lineToEnd(0, 10);
+    vertex.transition = {contour::TransitionKind::Chamfer, 2, 0};
+    ASSERT_EQ(c.append(vertex), AppendResult::Ok);
+    for (const auto &next : {lineToEnd(4, 14), lineToEnd(-4, 10), lineToEnd(1, 10)})
+        EXPECT_EQ(c.append(next), AppendResult::InvalidTransition);
+    EXPECT_EQ(c.size(), 2u);
 }

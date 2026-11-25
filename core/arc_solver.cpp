@@ -114,6 +114,11 @@ SolveResult solveArc(const Element &block, const ArcContext &context) {
         }
         if (arcCaseResult == ArcCase::One) {
             const Point center = arcCenter(context.start, end, block.radius.value, true);
+            if ((hasI && !nearlyEqual(center.x, block.arc.i.value)) ||
+                (hasK && !nearlyEqual(center.z, block.arc.k.value))) {
+                result.status = SolveStatus::Contradiction;
+                return result;
+            }
             result.status = SolveStatus::Solved;
             result.center = center;
             result.end = end;
@@ -121,8 +126,26 @@ SolveResult solveArc(const Element &block, const ArcContext &context) {
             return result;
         }
 
-        // Два центра отличаются стороной хорды; варианты P2 не нужны.
+        // Центры выдаются отдельно: старые решения alternatives остаются точками конца.
         result.status = SolveStatus::Multiple;
+        const Point first = arcCenter(context.start, end, block.radius.value, true);
+        const Point second = arcCenter(context.start, end, block.radius.value, false);
+        for (const Point center : {first, second}) {
+            if ((hasI && !nearlyEqual(center.x, block.arc.i.value)) ||
+                (hasK && !nearlyEqual(center.z, block.arc.k.value))) {
+                continue;
+            }
+            result.centerSolutions.push_back(center);
+        }
+        if (result.centerSolutions.size() == 1) {
+            result.status = SolveStatus::Solved;
+            result.center = result.centerSolutions.front();
+            result.end = end;
+            result.radius = block.radius.value;
+            result.centerSolutions.clear();
+        } else if (result.centerSolutions.empty()) {
+            result.status = SolveStatus::Contradiction;
+        }
         return result;
     }
 
@@ -138,17 +161,49 @@ SolveResult solveArc(const Element &block, const ArcContext &context) {
             return result;
         }
 
-        const double sign = (block.arc.direction == ArcDirection::Clockwise) ? -1.0 : 1.0;
+        const double sign = (block.arc.direction == ArcDirection::Clockwise) ? 1.0 : -1.0;
         const double sweep = sign * block.arc.b2.value * kPi / 180.0;
         const double cosSweep = std::cos(sweep);
         const double sinSweep = std::sin(sweep);
         const double endX = center.x + sx * cosSweep - sz * sinSweep;
         const double endZ = center.z + sx * sinSweep + sz * cosSweep;
 
+        if ((hasX && !nearlyEqual(endX, block.x.value)) ||
+            (hasZ && !nearlyEqual(endZ, block.z.value))) {
+            result.status = SolveStatus::Contradiction;
+            return result;
+        }
+
         result.status = SolveStatus::Solved;
         result.center = center;
         result.end = Point{endX, endZ};
         result.radius = radius;
+        return result;
+    }
+
+    // C3: пересечение окружности с прямой X=const или Z=const.
+    if (hasCenter && hasX != hasZ) {
+        const Point center{block.arc.i.value, block.arc.k.value};
+        const double radius = std::hypot(context.start.x - center.x, context.start.z - center.z);
+        const double delta = std::abs(hasX ? block.x.value - center.x : block.z.value - center.z);
+        if (radius <= 0 || (hasRadius && !nearlyEqual(radius, block.radius.value)) ||
+            delta > radius + kStorageTolerance) {
+            result.status = SolveStatus::Contradiction;
+            return result;
+        }
+        const Point base = hasX ? Point{block.x.value, center.z} : Point{center.x, block.z.value};
+        result.center = center;
+        result.radius = radius;
+        if (delta >= radius) {
+            result.end = base;
+            result.status = SolveStatus::Solved;
+            return result;
+        }
+        const double offset = std::sqrt((radius - delta) * (radius + delta));
+        for (const double sign : {-1.0, 1.0})
+            result.solutions.push_back(hasX ? Point{base.x, base.z + sign * offset}
+                                            : Point{base.x + sign * offset, base.z});
+        result.status = SolveStatus::Multiple;
         return result;
     }
 

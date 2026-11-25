@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Контур — прототип</title>
+<style>
+  :root{font-family:"Segoe UI",Arial,sans-serif;color:#202a33;background:#f3f5f6;font-synthesis:none;--ink:#202a33;--muted:#71808c;--line:#dce2e6;--blue:#2479b5;--blue-pale:#eaf4fb;--paper:#fff;--green:#398568}
+  *{box-sizing:border-box}body{margin:0;min-width:760px;height:100vh;display:flex;flex-direction:column}
+  header{height:58px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 22px;gap:13px;flex:none}
+  .brand{font-size:18px;font-weight:700;letter-spacing:.02em}.brand-mark{width:28px;height:28px;border:2px solid var(--blue);border-radius:7px;display:grid;place-items:center;color:var(--blue);font-size:13px;font-weight:700}
+  .crumb{color:var(--muted);font-size:13px;margin-left:12px}.header-tag{margin-left:auto;color:#50606c;background:#f2f5f6;border-radius:4px;padding:6px 9px;font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+  main{display:grid;grid-template-columns:64px minmax(300px,1fr) minmax(340px,420px);gap:0;flex:1;min-height:0}
+  nav{background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:7px;overflow:auto}
+  .nav-toggle,.item{border:0;background:transparent;color:#65737e;cursor:pointer}.nav-toggle{height:36px;width:42px;border-radius:5px;font-size:17px;margin-bottom:6px}.nav-toggle:hover,.item:hover{background:#f2f6f8}
+  .item{width:48px;min-height:47px;position:relative;border-radius:5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.item .glyph{font-size:17px;line-height:20px}.item small{font-size:9px;color:#7c8992}.item.selected{outline:1px solid #a9c9df;background:#f7fbfd;color:#315b75}.item.solved:after{content:"";position:absolute;right:3px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--green)}.item.incomplete:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;background:#4b98cf;border-radius:0 2px 2px 0}.nav-label{display:none;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}nav.expanded{width:190px;align-items:stretch;padding:12px 9px}nav.expanded .item{width:100%;min-height:42px;flex-direction:row;justify-content:flex-start;padding:0 12px;gap:11px}nav.expanded .item small{display:none}nav.expanded .nav-label{display:block;font-size:12px;color:inherit}nav.expanded .nav-toggle{align-self:flex-end}
+  .workspace{padding:20px;display:flex;flex-direction:column;min-width:0;min-height:0}.section-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:14px}.section-head h1{font-size:18px;margin:0 0 4px;font-weight:650}.section-head p{font-size:12px;color:var(--muted);margin:0}.live-summary{margin-left:auto;max-width:210px;font-size:11px;line-height:1.4;color:#52636e;background:#fff;border:1px solid var(--line);padding:8px 10px;border-radius:5px;min-height:36px}
+  .diagram-card{background:#fff;border:1px solid var(--line);border-radius:7px;flex:1;min-height:250px;position:relative;overflow:hidden}.diagram-card svg{width:100%;height:100%;display:block}.diagram-note{position:absolute;top:12px;left:14px;font-size:11px;color:#687984;background:#ffffffdf;padding:5px 7px;border-radius:4px}.diagram-empty{fill:#82909a;font-size:13px}.axis{stroke:#929fa7;stroke-width:1}.gridline{stroke:#edf0f2;stroke-width:1}.part-line{fill:none;stroke:#2479b5;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.part-point{fill:#fff;stroke:#2479b5;stroke-width:2}.dim-line{stroke:#71808c;stroke-width:1;stroke-dasharray:3 3}.dim-label{fill:#364650;font:12px "Segoe UI",Arial,sans-serif}.axis-label{fill:#586872;font:12px "Segoe UI",Arial,sans-serif}.choice-dash{stroke:#bdc8ce;stroke-width:2;stroke-dasharray:5 5;fill:none}
+  .details{background:#fff;border-left:1px solid var(--line);padding:20px 21px;overflow:auto}.details h2{font-size:16px;margin:0 0 5px}.subhead{color:var(--muted);font-size:12px;margin:0 0 20px;line-height:1.45}.field{margin:0 0 15px}.field label,.field legend{display:block;font-size:12px;font-weight:600;color:#45545e;margin-bottom:6px}.field input{width:100%;height:37px;border:1px solid #cbd4da;border-radius:4px;padding:0 10px;font:14px "Segoe UI",Arial,sans-serif;color:var(--ink);background:#fff;outline:none}.field input:focus{border-color:#3489c2;box-shadow:0 0 0 2px #dceffa}.units{font-weight:400;color:var(--muted)}
+  .anchor-box{border:1px solid var(--line);border-radius:5px;padding:13px;margin-bottom:19px}.anchor-title{font-size:12px;font-weight:600;margin-bottom:10px}.anchor-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}.anchor-fields .field{margin:0}.anchor-state{font-size:11px;color:#567085;background:#f0f6f9;padding:7px 8px;border-radius:4px;margin-top:10px}
+  .rule{border:0;border-top:1px solid #edf0f2;margin:19px 0}.button{border:0;border-radius:4px;min-height:38px;padding:0 13px;font:600 12px "Segoe UI",Arial,sans-serif;cursor:pointer}.button.primary{background:#2479b5;color:white}.button.primary:hover{background:#1d6699}.button.secondary{background:#eef2f4;color:#41515b}.button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.help{font-size:11px;line-height:1.5;color:#687984;margin:11px 0 0}.solutions{display:none;margin-top:18px}.solutions.visible{display:block}.solutions h3{font-size:13px;margin:0 0 9px}.solution{border:1px solid var(--line);border-radius:5px;padding:10px 11px;margin-bottom:8px;cursor:pointer;display:flex;gap:9px;align-items:flex-start}.solution:hover{border-color:#8bb7d3}.solution.active{border-color:#3288bd;background:#f3f9fc;box-shadow:inset 3px 0 #3288bd}.solution input{accent-color:#2479b5;margin:2px 0 0}.solution strong{display:block;font-size:12px;margin-bottom:4px}.solution span{font-size:11px;line-height:1.45;color:#61717b;display:block}.warning{font-size:11px;color:#687984;line-height:1.5;margin-top:9px}.footer{font-size:10px;color:#8a969e;margin-top:18px}
+  @media(max-width:980px){main{grid-template-columns:56px minmax(270px,1fr) 340px}.workspace{padding:15px}.details{padding:16px}}
+</style>
+</head>
+<body>
+<header><div class="brand-mark">C</div><div class="brand">Контур</div><div class="crumb">Геометрия профиля&nbsp; / &nbsp;Эскиз</div><div class="header-tag">Прототип интерфейса</div></header>
+<main>
+  <nav id="elementNav" aria-label="Элементы контура">
+    <button class="nav-toggle" id="navToggle" title="Развернуть список" aria-label="Развернуть список">☰</button>
+    <button class="item solved" data-item="start" title="Начальная точка"><span class="glyph">●</span><small>00</small><span class="nav-label">Начальная точка</span></button>
+    <button class="item incomplete selected" data-item="approach" title="Подход"><span class="glyph">↗</span><small>01</small><span class="nav-label">Подход · угол 90°</span></button>
+    <button class="item incomplete" data-item="chamfer" title="Фаска"><span class="glyph">／</span><small>02</small><span class="nav-label">Фаска · a2 = 45°, L = 2 мм</span></button>
+    <button class="item incomplete" data-item="anchor" title="Выход на диаметр"><span class="glyph">⊙</span><small>03</small><span class="nav-label">Выход на диаметр · X50</span></button>
+  </nav>
+  <section class="workspace">
+    <div class="section-head"><div><h1>Эскиз контура</h1><p>Ось Z направлена вправо · X указан по диаметру</p></div><div id="summary" class="live-summary" aria-live="polite">Подход: направление ещё не определено.</div></div>
+    <div class="diagram-card"><span class="diagram-note">Вид в плоскости X/Z · масштаб одинаковый по осям</span>
+      <svg id="diagram" viewBox="0 0 700 520" role="img" aria-label="Чертёж контура в координатах X и Z">
+       <g id="grid"></g><g id="drawing"></g>
+      </svg>
+    </div>
+  </section>
+  <aside class="details">
+    <h2 id="panelTitle">Подход к контуру</h2><p class="subhead" id="panelSub">Задайте направление подхода. Сейчас возможны два геометрических решения.</p>
+    <div class="anchor-box"><div class="anchor-title">Выход на диаметр <span style="color:#71808c;font-weight:400">· положение задано частично</span></div><div class="anchor-fields">
+      <div class="field"><label for="anchorX">X <span class="units">(диаметр, мм)</span></label><input id="anchorX" inputmode="decimal" value="50" aria-label="Выход на диаметр X, диаметр в миллиметрах"></div>
+      <div class="field"><label for="anchorA">a1 <span class="units">(угол, °)</span></label><input readonly id="anchorA" inputmode="decimal" value="180" aria-label="Опорный угол a1 в градусах"></div>
+    </div><div class="anchor-state">Не хватает данных, чтобы однозначно определить положение точки.</div></div>
+    <div class="field"><label for="approachAngle">Угол подхода <span class="units">(a1, °)</span></label><input readonly id="approachAngle" inputmode="decimal" value="90"></div>
+    <div class="field"><label for="chamferAngle">a2 — угол от направления предыдущего элемента <span class="units">(°)</span></label><input id="chamferAngle" inputmode="decimal" value="45"></div>
+    <div class="field"><label for="chamferLength">Длина фаски <span class="units">(мм)</span></label><input id="chamferLength" inputmode="decimal" value="2"></div>
+    <div class="actions"><button class="button primary" id="propose">Предложить решения</button><button class="button secondary" id="reset">Сбросить сценарий</button></div>
+    <p class="help">Точка начала: X0, Z0. Выбор решения задаст конечные координаты подхода и фаски.</p>
+    <div class="solutions" id="solutions"><hr class="rule"><h3>Выберите один вариант</h3><div id="solutionList"></div><div class="warning">Варианты показаны отдельно — программа не выбирает геометрическое решение автоматически.</div></div>
+    <div class="footer">Точность координат в эскизе — до 0,00001 мм.</div>
+  </aside>
+</main>
+<script>
+(()=>{
+  const $=id=>document.getElementById(id), nav=$('elementNav');
+  let proposed=false, selected=-1, lastSummary='Подход: направление ещё не определено.', solutions=[];
+  const fmt=n=>{const s=(Math.round((n+Number.EPSILON)*1e5)/1e5).toFixed(5);return s.replace(/\.?(0+)$/,'')};
+  function numeric(id){const v=$(id).value.trim().replace(',','.');if(!v||!Number.isFinite(Number(v)))return null;return Number(v)}
+  function setSummary(text){lastSummary=text;$('summary').textContent=text}
+  function render(){
+    const g=$('grid'), d=$('drawing');g.replaceChildren();d.replaceChildren();
+    const NS='http://www.w3.org/2000/svg', left=74,right=660,top=56,bottom=442, scale=5.5, ox=185,oy=365;
+    const el=(name,attrs,parent)=>{const n=document.createElementNS(NS,name);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);parent.appendChild(n);return n};
+    // Grid and coordinate axes use the same millimetre scale in Z and radial X.
+    for(let z=-15;z<=75;z+=10){let x=ox+z*scale;if(x>=left&&x<=right){el('line',{x1:x,y1:top,x2:x,y2:bottom,class:'gridline'},g);const t=el('text',{x,y:bottom+19,'text-anchor':'middle',class:'axis-label'},g);t.textContent=z}}
+    for(let x=0;x<=60;x+=10){let y=oy-x/2*scale;if(y>=top&&y<=bottom){el('line',{x1:left,y1:y,x2:right,y2:y,class:'gridline'},g);const t=el('text',{x:left-12,y:y+4,'text-anchor':'end',class:'axis-label'},g);t.textContent=x}}
+    el('line',{x1:left,y1:oy,x2:right,y2:oy,class:'axis'},g);el('line',{x1:ox,y1:top,x2:ox,y2:bottom,class:'axis'},g);
+    let zt=el('text',{x:right-2,y:oy+35,'text-anchor':'end',class:'axis-label'},g);zt.textContent='Z (мм) →';let xt=el('text',{x:ox+10,y:top+5,class:'axis-label'},g);xt.textContent='X (диаметр, мм) ↑';
+    const point=(x,z)=>({x:ox+z*scale,y:oy-x/2*scale});
+    const start=point(0,0);el('circle',{cx:start.x,cy:start.y,r:4,class:'part-point'},d);let st=el('text',{x:start.x+8,y:start.y+18,class:'dim-label'},d);st.textContent='Начало  X0 Z0';
+    if(selected>=0&&solutions[selected]){
+      const s=solutions[selected], p1=point(s.approachX,0),p2=point(s.anchorX,s.chamferZ);
+      el('polyline',{points:`${start.x},${start.y} ${p1.x},${p1.y} ${p2.x},${p2.y}`,class:'part-line'},d);
+      for(const p of [p1,p2])el('circle',{cx:p.x,cy:p.y,r:4,class:'part-point'},d);
+      let l1=el('text',{x:p1.x+8,y:p1.y+20,class:'dim-label'},d);l1.textContent=`X${fmt(s.approachX)}  Z0`;
+      let l2=el('text',{x:p2.x+8,y:p2.y-8,class:'dim-label'},d);l2.textContent=`X${fmt(s.anchorX)}  Z${fmt(s.chamferZ)}`;
+      const mid=point((s.approachX+s.anchorX)/2,s.chamferZ/2);let ct=el('text',{x:mid.x+9,y:mid.y+13,class:'dim-label'},d);ct.textContent='';
+    }else{
+      let a=el('text',{x:ox+12,y:oy-56,class:'diagram-empty'},d);a.textContent='Предложите решения, чтобы построить контур';
+    }
+  }
+  function updateItems(){document.querySelectorAll('.item').forEach(x=>x.classList.remove('solved','incomplete'));document.querySelector('[data-item="start"]').classList.add('solved');document.querySelector('[data-item="approach"]').classList.add(selected>=0?'solved':'incomplete');document.querySelector('[data-item="chamfer"]').classList.add(selected>=0?'solved':'incomplete');const anchor=document.querySelector('[data-item="anchor"]');anchor.hidden=selected<0;anchor.style.display=anchor.hidden?'none':'';anchor.classList.add('incomplete');
+    const sol=solutions[selected];
+    document.querySelector('[data-item="approach"] .nav-label').textContent=sol?'Подход · X'+fmt(sol.approachX)+' Z0':'Подход · a1 90°';
+    document.querySelector('[data-item="chamfer"] .nav-label').textContent=sol?'Фаска · X'+fmt(sol.anchorX)+' Z'+fmt(sol.chamferZ):'Фаска · a2 45°, L2';
+    if(sol)anchor.querySelector('.nav-label').textContent='Выход · X'+fmt(sol.anchorX)+' · мало данных';}
+  function propose(){
+    const x=numeric('anchorX'), len=numeric('chamferLength'), a2=numeric('chamferAngle');
+    if(x===null||len===null||a2===null||len<=0||a2<=0||a2>=90){setSummary('Для этого примера введите числовой X, длину больше нуля и a2 строго между 0° и 90°.');return}
+    // The two roots are symmetric around the requested anchor diameter; chamfer Z follows the same selected side.
+    const offset=len*Math.cos(a2*Math.PI/180)*2;
+    const z=len*Math.sin(a2*Math.PI/180);
+    solutions=[{approachX:x-offset,anchorX:x,chamferZ:-z},{approachX:x+offset,anchorX:x,chamferZ:z}];
+    proposed=true;selected=-1;$('solutions').classList.add('visible');
+    $('solutionList').replaceChildren();solutions.forEach((s,i)=>{const label=document.createElement('label');label.className='solution';label.innerHTML=`<input type="radio" name="solution" value="${i}"><div><strong>Вариант ${i+1}</strong><span>Подход: X${fmt(s.approachX)}, Z0<br>Фаска: X${fmt(s.anchorX)}, Z${fmt(s.chamferZ)}</span></div>`;label.addEventListener('click',()=>choose(i));$('solutionList').appendChild(label)});
+    setSummary('Найдено два решения. Выберите вариант справа, чтобы построить контур.');render();updateItems();
+  }
+  function choose(i){selected=i;document.querySelectorAll('.solution').forEach((n,j)=>{n.classList.toggle('active',i===j);n.querySelector('input').checked=i===j});const s=solutions[i];setSummary(`Выбран вариант ${i+1}: подход X${fmt(s.approachX)}, фаска до Z${fmt(s.chamferZ)}.`);render();updateItems()}
+  $('propose').addEventListener('click',propose);
+  $('reset').addEventListener('click',()=>{$('anchorX').value='50';$('anchorA').value='180';$('approachAngle').value='90';$('chamferAngle').value='45';$('chamferLength').value='2';proposed=false;selected=-1;solutions=[];$('solutions').classList.remove('visible');$('solutionList').replaceChildren();setSummary('Подход: направление ещё не определено.');render();updateItems()});
+  $('navToggle').addEventListener('click',()=>{nav.classList.toggle('expanded');$('navToggle').setAttribute('aria-label',nav.classList.contains('expanded')?'Свернуть список':'Развернуть список')});
+  document.querySelectorAll('.item').forEach(item=>item.addEventListener('click',()=>{document.querySelectorAll('.item').forEach(n=>n.classList.remove('selected'));item.classList.add('selected');const names={start:'Начало контура: X0, Z0.',approach:selected>=0?`Подход: X${fmt(solutions[selected].approachX)}, Z0.`:'Подход: угол 90°, направление ещё не выбрано.',chamfer:selected>=0?`Фаска: X${fmt(solutions[selected].anchorX)}, Z${fmt(solutions[selected].chamferZ)}.`:'Фаска: a2 = 45°, длина 2 мм; решение не выбрано.',anchor:'Выход на диаметр: X50 и угол a1=180° заданы, положение ещё не определено.'};setSummary(names[item.dataset.item]);}));
+  // Keep the drawing responsive without taking focus away from editable fields.
+  nav.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+  updateItems();
+  render();
+})();
+</script>
+</body>
+</html>

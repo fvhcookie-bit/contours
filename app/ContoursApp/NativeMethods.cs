@@ -9,7 +9,7 @@ public enum CcFieldState { Unset = 0, Given = 1, Computed = 2 }
 public enum CcKind { Point = 0, Line = 1, Arc = 2 }
 public enum CcDirection { CounterClockwise = 0, Clockwise = 1 }
 public enum CcStatus { Solved = 0, Multiple = 1, Underdetermined = 2, Contradiction = 3 }
-public enum CcAppendResult { Ok = 0, Empty = 1, Ambiguous = 2, UnresolvedPrevious = 3, Contradiction = 4, TailUnresolved = 5 }
+public enum CcAppendResult { Ok = 0, Empty = 1, Ambiguous = 2, UnresolvedPrevious = 3, Contradiction = 4, TailUnresolved = 5, InvalidTransition = 6 }
 
 [StructLayout(LayoutKind.Sequential)]
 public struct CcField
@@ -24,6 +24,9 @@ public struct CcPoint
     public double X;
     public double Z;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct CcArcCenter { public double I; public double K; }
 
 [StructLayout(LayoutKind.Sequential)]
 public struct CcLineInput
@@ -52,46 +55,70 @@ public struct CcBlock
     public CcField Radius;
     public CcLineInput Line;
     public CcArcInput Arc;
+    public int TangentToPrevious;
+    public int Transition;
+    public double TransitionSize;
+    public int Approach;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct CcProfilePart {
+    public CcPoint Start, End, Center;
+    public double Radius;
+    public int Kind, Direction, Source;
 }
 
 internal static class NativeMethods
 {
-    [DllImport("contour.dll", EntryPoint = "contour_create", CallingConvention = CallingConvention.Cdecl)]
+#if ANDROID
+    private const string Library = "libcontour.so";
+#else
+    private const string Library = "contour.dll";
+#endif
+    [DllImport(Library, EntryPoint = "contour_profile", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int Profile(IntPtr handle, [Out] CcProfilePart[]? parts, int capacity);
+    [DllImport(Library, EntryPoint = "contour_create", CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr ContourCreate();
-    [DllImport("contour.dll", EntryPoint = "contour_destroy", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_destroy", CallingConvention = CallingConvention.Cdecl)]
     internal static extern void ContourDestroy(IntPtr handle);
-    [DllImport("contour.dll", EntryPoint = "contour_append", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_append_transition", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourAppend(IntPtr handle, ref CcBlock block);
-    [DllImport("contour.dll", EntryPoint = "contour_size", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_size", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourSize(IntPtr handle);
-    [DllImport("contour.dll", EntryPoint = "contour_status", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_status", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourStatus(IntPtr handle, int index);
-    [DllImport("contour.dll", EntryPoint = "contour_block", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_transition_block", CallingConvention = CallingConvention.Cdecl)]
     internal static extern CcBlock ContourBlock(IntPtr handle, int index);
-    [DllImport("contour.dll", EntryPoint = "contour_start", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_start", CallingConvention = CallingConvention.Cdecl)]
     internal static extern CcPoint ContourStart(IntPtr handle, int index);
-    [DllImport("contour.dll", EntryPoint = "contour_output_count", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_output_count", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourOutputCount(IntPtr handle);
-    [DllImport("contour.dll", EntryPoint = "contour_output_line", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_output_line", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourOutputLine(IntPtr handle, int index, byte[]? buffer, int bufferSize);
-    [DllImport("contour.dll", EntryPoint = "contour_output_count_scaled", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_output_count_scaled", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourOutputCountScaled(IntPtr handle, int scaleX);
-    [DllImport("contour.dll", EntryPoint = "contour_output_line_scaled", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_output_line_scaled", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourOutputLineScaled(IntPtr handle, int index, int scaleX, byte[]? buffer, int bufferSize);
-    [DllImport("contour.dll", EntryPoint = "contour_block_given", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_transition_block_given", CallingConvention = CallingConvention.Cdecl)]
     internal static extern CcBlock ContourBlockGiven(IntPtr handle, int index);
-    [DllImport("contour.dll", EntryPoint = "contour_alternative_count", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_alternative_count", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourAlternativeCount(IntPtr handle, int index);
-    [DllImport("contour.dll", EntryPoint = "contour_alternative", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_alternative", CallingConvention = CallingConvention.Cdecl)]
     internal static extern CcPoint ContourAlternative(IntPtr handle, int index, int which);
-    [DllImport("contour.dll", EntryPoint = "contour_resolve_alternative", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_resolve_alternative", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourResolveAlternative(IntPtr handle, int index, int which);
-    [DllImport("contour.dll", EntryPoint = "contour_angle", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_arc_center_alternative_count", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourArcCenterAlternativeCount(IntPtr handle, int index);
+    [DllImport(Library, EntryPoint = "contour_arc_center_alternative", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern CcArcCenter ContourArcCenterAlternative(IntPtr handle, int index, int which);
+    [DllImport(Library, EntryPoint = "contour_resolve_arc_center_alternative", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ContourResolveArcCenterAlternative(IntPtr handle, int index, int which);
+    [DllImport(Library, EntryPoint = "contour_angle", CallingConvention = CallingConvention.Cdecl)]
     internal static extern double ContourAngle(IntPtr handle, int index);
-    [DllImport("contour.dll", EntryPoint = "contour_turning_preferred", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_turning_preferred", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ContourTurningPreferred(double startX, double startZ, double previousAngleRad,
         double firstX, double firstZ, double secondX, double secondZ);
-    [DllImport("contour.dll", EntryPoint = "contour_clear", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "contour_clear", CallingConvention = CallingConvention.Cdecl)]
     internal static extern void ContourClear(IntPtr handle);
 }
 
@@ -105,6 +132,15 @@ internal sealed class SafeContour : IDisposable
         if (handle == IntPtr.Zero) throw new InvalidOperationException("Не удалось создать контур ядра.");
     }
 
+    public CcProfilePart[] Profile()
+    {
+        int count = NativeMethods.Profile(handle, null, 0);
+        if (count < 0) throw new InvalidOperationException("Ошибка построения профиля");
+        var parts = new CcProfilePart[count];
+        if (count > 0 && NativeMethods.Profile(handle, parts, count) != count)
+            throw new InvalidOperationException("Ошибка чтения профиля");
+        return parts;
+    }
     public int Append(ref CcBlock block) => NativeMethods.ContourAppend(handle, ref block);
     public int Size => NativeMethods.ContourSize(handle);
     public int Status(int index) => NativeMethods.ContourStatus(handle, index);
@@ -114,6 +150,9 @@ internal sealed class SafeContour : IDisposable
     public int AlternativeCount(int index) => NativeMethods.ContourAlternativeCount(handle, index);
     public CcPoint Alternative(int index, int which) => NativeMethods.ContourAlternative(handle, index, which);
     public bool ResolveAlternative(int index, int which) => NativeMethods.ContourResolveAlternative(handle, index, which) == 0;
+    public int ArcCenterAlternativeCount(int index) => NativeMethods.ContourArcCenterAlternativeCount(handle, index);
+    public CcArcCenter ArcCenterAlternative(int index, int which) => NativeMethods.ContourArcCenterAlternative(handle, index, which);
+    public bool ResolveArcCenterAlternative(int index, int which) => NativeMethods.ContourResolveArcCenterAlternative(handle, index, which) == 0;
     public double Angle(int index) => NativeMethods.ContourAngle(handle, index);
     public static int TurningPreferred(CcPoint start, double previousAngle, CcPoint first, CcPoint second) =>
         NativeMethods.ContourTurningPreferred(start.X, start.Z, previousAngle, first.X, first.Z, second.X, second.Z);
