@@ -8,8 +8,8 @@
     <Nullable>enable</Nullable>
     <ApplicationTitle>Контуры</ApplicationTitle>
     <ApplicationId>com.fvhcookie.contours</ApplicationId>
-    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
-    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.1</ApplicationDisplayVersion>
+    <ApplicationVersion>2</ApplicationVersion>
     <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
@@ -19,7 +19,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
-    <Compile Include="../ContoursApp/NativeMethods.cs;../ContoursApp/ContourDocument.cs;../ContoursApp/ProjectReplay.cs" />
+    <Compile Include="../ContoursApp/NativeMethods.cs;../ContoursApp/ContourDocument.cs;../ContoursApp/ProjectReplay.cs;../ContoursApp/NumericExpression.cs" />
     <AndroidNativeLibrary Include="../../build/android/arm64-v8a/libcontour.so" Abi="arm64-v8a" />
     <AndroidNativeLibrary Include="../../build/android/x86_64/libcontour.so" Abi="x86_64" />
   </ItemGroup>

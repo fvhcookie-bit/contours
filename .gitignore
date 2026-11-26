@@ -9,3 +9,6 @@ audits/
 
 /app/ContoursAndroid/bin/
 /app/ContoursAndroid/obj/
+
+/tests/android-editor/bin/
+/tests/android-editor/obj/

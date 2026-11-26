@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/ContoursAndroid/BlockTransaction.cs;../../app/ContoursAndroid/MobileNumber.cs" />
+    <Compile Include="../../app/ContoursApp/ContourDocument.cs;../../app/ContoursApp/ProjectReplay.cs;../../app/ContoursApp/NativeMethods.cs;../../app/ContoursApp/NumericExpression.cs" />
+    <None Include="../../build/contour.dll" Link="contour.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
