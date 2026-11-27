@@ -6,29 +6,91 @@ internal sealed class BlockEditor : ContentPage
 {
     private readonly Func<CcBlock, Task<bool>> apply;
     private readonly bool adding;
+    private readonly Func<CcBlock, CcBlock?> preview;
     private readonly Dictionary<string, Entry> fields = [];
     private Label error = null!;
     private CcBlock input;
     private int index;
     private Entry? focused;
     private bool busy;
+    private int axis; // 0: general line, 1: along Z, 2: along X.
+    private readonly List<Button> types = [];
+    private List<Entry> orderedFields = [];
+    private readonly List<Button> transitionTypes = [];
+    private Button? approachButton;
+    private int approach;
 
-    public BlockEditor(CcBlock input, int index, bool adding, Func<CcBlock, Task<bool>> apply)
+    public BlockEditor(CcBlock input, int index, bool adding, Func<CcBlock, Task<bool>> apply, Func<CcBlock, CcBlock?> preview)
     {
+        this.preview = preview;
         this.apply = apply;
         this.adding = adding;
         this.index = index;
         this.input = input;
+        approach = input.Approach;
+        pad = new NumericPad(HandleKey);
+        BackgroundColor = Colors.White;
         BuildForm();
     }
+
+    private readonly NumericPad pad;
 
     private void BuildForm()
     {
         error = new Label { TextColor = Colors.DarkRed };
         fields.Clear();
+        orderedFields = [];
         focused = null;
-        var form = new VerticalStackLayout { Spacing = 8 };
-        form.Add(new Label { Text = $"{(adding ? "Новый блок" : "Блок")} №{index + 1} · {(input.Kind == 0 ? "Точка" : "Отрезок")}", FontSize = 20 });
+        if (pad.Parent is Grid previous)
+            previous.Remove(pad);
+        axis = 0;
+        types.Clear();
+        transitionTypes.Clear();
+        approachButton = null;
+        var form = new VerticalStackLayout { Spacing = 6 };
+        var typeBar = new Grid { ColumnSpacing = 5 };
+        string[] names = input.Kind == 0 ? ["Точка"] : ["Линия", "Гориз.", "Вертик.", "Дуга"];
+        for (int i = 0; i < names.Length; i++)
+        {
+            int mode = i;
+            var type = MobileButtons.Create(names[i], i == 0);
+            type.HeightRequest = 44;
+            type.FontSize = 13;
+            type.IsEnabled = i == 0 || (adding && i < 3);
+            type.Clicked += (_, _) =>
+            {
+                if (mode != 0 && new[] { mode == 1 ? "X" : "Z", "a1", "a2" }.Any(n => !string.IsNullOrWhiteSpace(fields[n].Text)))
+                {
+                    error.Text = "Сначала очистите заданные угол и поперечную координату.";
+                    return;
+                }
+                error.Text = "";
+                axis = mode;
+                for (int j = 0; j < types.Count; j++) MobileButtons.Paint(types[j], j == axis);
+                RefreshComputed();
+                focused = fields[axis == 1 ? "Z" : "X"];
+                FocusNumber(focused);
+            };
+            types.Add(type);
+            typeBar.ColumnDefinitions.Add(new(GridLength.Star));
+            typeBar.Add(type, i, 0);
+        }
+        var heading = new Label { Text = $"{(adding ? "Новый блок" : "Блок")} №{index + 1}",
+            FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = Colors.Black, VerticalTextAlignment = TextAlignment.Center };
+        var banner = new Grid { HeightRequest = 48 };
+        banner.Add(heading);
+        banner.Add(error);
+        error.BackgroundColor = Color.FromArgb("#FBE4E2");
+        error.Padding = new Thickness(8, 0);
+        error.FontSize = 13;
+        error.IsVisible = false;
+        error.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(Label.Text)) return;
+            error.IsVisible = !string.IsNullOrEmpty(error.Text);
+            heading.IsVisible = !error.IsVisible;
+        };
+        form.Add(banner);
         var coords = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
         coords.Add(Field("X", input.X), 0, 0);
         coords.Add(Field("Z", input.Z), 1, 0);
@@ -36,39 +98,72 @@ internal sealed class BlockEditor : ContentPage
         if (input.Kind == (int)CcKind.Line)
         {
             form.Add(Field("Длина", input.Line.Length));
-            var angles = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
-            angles.Add(Field("a1", input.Line.A1), 0, 0);
-            angles.Add(Field("a2", input.Line.A2), 1, 0);
-            form.Add(angles);
+            form.Add(Field("a1", input.Line.A1));
+            form.Add(Field("a2", input.Line.A2));
         }
-        var keys = new Grid { ColumnSpacing = 2 };
-        foreach (string symbol in new[] { "(", ")", "+", "-", "*", "/", ".", "=" })
+        if (input.Kind != (int)CcKind.Arc)
         {
-            int column = keys.ColumnDefinitions.Count;
-            keys.ColumnDefinitions.Add(new(GridLength.Star));
-            var key = new Button { Text = symbol, Padding = 0, MinimumWidthRequest = 0 };
-            key.Clicked += (_, _) =>
+            form.Add(Field("Переход, мм", input.Transition == 0 ? default : new CcField { State = 1, Value = input.TransitionSize }));
+            var transitionBar = new Grid { ColumnSpacing = 5, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
+            string[] transitionNames = ["Фаска", "Радиус"];
+            for (int i = 0; i < transitionNames.Length; i++)
             {
-                if (focused is not Entry entry) return;
-                var text = entry.Text ?? "";
-                int pos = Math.Clamp(entry.CursorPosition, 0, text.Length);
-                int length = Math.Clamp(entry.SelectionLength, 0, text.Length - pos);
-                entry.Text = symbol == "=" ? text + "=" : text.Remove(pos, length).Insert(pos, symbol);
-                entry.CursorPosition = symbol == "=" ? entry.Text.Length : pos + 1;
-            };
-            keys.Add(key, column, 0);
+                int mode = i + 1;
+                var button = MobileButtons.Create(transitionNames[i], (input.Transition == 0 ? 1 : input.Transition) == mode);
+                button.HeightRequest = 42;
+                button.FontSize = 13;
+                button.Clicked += (_, _) =>
+                {
+                    input.Transition = mode;
+                    for (int j = 0; j < transitionTypes.Count; j++) MobileButtons.Paint(transitionTypes[j], j + 1 == mode);
+                };
+                transitionTypes.Add(button);
+                transitionBar.Add(button, i, 0);
+            }
+            form.Add(transitionBar);
         }
-        var cancel = new Button { Text = adding ? "Готово" : "Отмена" };
+        if (input.Kind == 0)
+        {
+            approachButton = MobileButtons.Create($"Подход {new[] { "→ +Z", "↑ +X", "← −Z", "↓ −X" }[approach]}");
+            approachButton.HeightRequest = 42;
+            approachButton.Clicked += (_, _) =>
+            {
+                approach = (approach + 1) % 4;
+                approachButton.Text = $"Подход {new[] { "→ +Z", "↑ +X", "← −Z", "↓ −X" }[approach]}";
+            };
+            form.Add(approachButton);
+        }
+        var cancel = MobileButtons.Create(adding ? "Готово" : "Отмена");
         cancel.Clicked += async (_, _) => { if (!busy) await Navigation.PopModalAsync(); };
-        var accept = new Button { Text = "Принять блок" };
+        var accept = MobileButtons.Create("Принять блок", true);
         accept.Clicked += async (_, _) => await Accept();
         var layout = new Grid { Padding = 10, RowSpacing = 4,
-            RowDefinitions = { new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto) } };
-        layout.Add(new ScrollView { Content = form }, 0, 0);
-        layout.Add(error, 0, 1);
-        layout.Add(keys, 0, 2);
-        layout.Add(new HorizontalStackLayout { HorizontalOptions = LayoutOptions.End, Children = { cancel, accept } }, 0, 3);
+            RowDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto) } };
+        error.VerticalTextAlignment = TextAlignment.Center;
+        layout.Add(typeBar, 0, 0);
+
+        layout.Add(new ScrollView { Content = form }, 0, 1);
+        bool leftHanded = Preferences.Default.Get("left-handed", false);
+        var actions = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new(new GridLength(leftHanded ? 2 : 1, GridUnitType.Star)), new(new GridLength(leftHanded ? 1 : 2, GridUnitType.Star)) } };
+        actions.Add(cancel, leftHanded ? 1 : 0, 0);
+        actions.Add(accept, leftHanded ? 0 : 1, 0);
+        layout.Add(actions, 0, 2);
+        layout.Add(pad, 0, 3);
         Content = layout;
+        RefreshComputed();
+        var first = orderedFields.First(e => !e.IsReadOnly);
+        focused = first;
+        first.Loaded += (_, _) => FocusNumber(first);
+        Dispatcher.Dispatch(() => FocusNumber(first));
+    }
+
+    private static void FocusNumber(Entry entry)
+    {
+        if (entry.Handler?.PlatformView is Android.Widget.EditText native)
+        {
+            native.ShowSoftInputOnFocus = false;
+            native.RequestFocus();
+        }
     }
 
     private View Field(string name, CcField field)
@@ -77,18 +172,23 @@ internal sealed class BlockEditor : ContentPage
         double value = name == "X" ? field.Value * 2 : field.Value;
         string shown = field.State == 3 ? (value < 0 ? "--" : "++") + Math.Abs(value).ToString("R", CultureInfo.InvariantCulture)
                                        : value.ToString("R", CultureInfo.InvariantCulture);
-        var entry = new Entry { Text = field.State == 0 ? "" : shown, Keyboard = Keyboard.Default };
-        // Keep text input available for arithmetic and request the system number keypad.
+        var entry = new Entry { Text = field.State == 0 ? "" : shown, Keyboard = Keyboard.Default, TextColor = Colors.Black, FontSize = 18, HeightRequest = 50 };
+        if (name == "Переход, мм") entry.Placeholder = "Пусто — выключено";
         entry.HandlerChanged += (_, _) =>
         {
             if (entry.Handler?.PlatformView is Android.Widget.EditText native)
-                native.SetRawInputType(Android.Text.InputTypes.ClassNumber | Android.Text.InputTypes.NumberFlagDecimal | Android.Text.InputTypes.NumberFlagSigned);
+            {
+                native.ShowSoftInputOnFocus = false;
+                native.SetRawInputType(Android.Text.InputTypes.Null);
+            }
         };
+        entry.Completed += (_, _) => AdvanceField();
         entry.Focused += (_, _) => focused = entry;
+        orderedFields.Add(entry);
         entry.TextChanged += (_, e) =>
         {
             string text = e.NewTextValue ?? "";
-            if (!text.EndsWith('=')) return;
+            if (!text.EndsWith('=')) { RefreshComputed(); return; }
             if (!MobileNumber.Calculate(text[..^1], coord, out string result))
             {
                 error.Text = $"Проверьте выражение в поле {name}.";
@@ -96,19 +196,130 @@ internal sealed class BlockEditor : ContentPage
             }
             entry.Text = result;
             entry.CursorPosition = entry.Text.Length;
+            RefreshComputed();
             error.Text = "";
         };
         fields.Add(name, entry);
-        return new VerticalStackLayout { Children = { new Label { Text = name }, entry } };
+        var frame = new Border { Stroke = Color.FromArgb("#9E9E9E"), StrokeThickness = 1,
+            Padding = new Thickness(7, 0), Content = entry, HeightRequest = 56 };
+        entry.Focused += (_, _) => frame.Stroke = Color.FromArgb("#0B5CAD");
+        entry.Unfocused += (_, _) => frame.Stroke = Color.FromArgb("#9E9E9E");
+        return new VerticalStackLayout { Spacing = 2, Children = { new Label { Text = name switch {
+            "X" => "X, мм (диаметр)", "Z" => "Z, мм", "Длина" => "Длина, мм", "Переход, мм" => "Переход к следующему блоку, мм",
+            "a1" => "a1 — угол от оси Z, °", "a2" => "a2 — от направления предыдущего, °",
+            _ => name },
+            FontSize = 14, TextColor = Colors.Black }, frame } };
     }
+
+    private void HandleKey(string key)
+    {
+        if (key == "Enter") { AdvanceField(); return; }
+        if (focused is not Entry entry || entry.IsReadOnly) return;
+        string text = entry.Text ?? "";
+        if (key == "=")
+        {
+            bool coordinate = fields.TryGetValue("X", out var xField) && focused == xField ||
+                              fields.TryGetValue("Z", out var zField) && focused == zField;
+            if (!MobileNumber.Calculate(text, coordinate, out string result))
+            { error.Text = "Проверьте выражение в текущем поле."; return; }
+            entry.Text = result; entry.CursorPosition = result.Length; error.Text = ""; RefreshComputed(); return;
+        }
+        if (entry.IsReadOnly) return;
+        var edit = PadInput.Edit(text, entry.CursorPosition, entry.SelectionLength, key);
+        entry.Text = edit.Text;
+        entry.CursorPosition = edit.Cursor;
+    }
+
+    private void AdvanceField()
+    {
+        if (focused is not Entry current) return;
+        string name = fields.First(pair => pair.Value == current).Key;
+        try
+        {
+            _ = ReadField(name);
+            if (!string.IsNullOrWhiteSpace(current.Text) &&
+                MobileNumber.Calculate(current.Text, name is "X" or "Z" or "Переход, мм", out string result))
+                current.Text = result;
+        }
+        catch (FormatException ex) { error.Text = ex.Message; return; }
+        error.Text = "";
+        RefreshComputed();
+        int next = PadInput.Next(orderedFields.IndexOf(current), orderedFields.Select(e => !e.IsReadOnly).ToArray());
+        if (next >= 0) { focused = orderedFields[next]; FocusNumber(focused); }
+    }
+
+    private CcBlock Draft()
+    {
+        var draft = input;
+        draft.X = ReadField("X");
+        draft.Z = ReadField("Z");
+        if (input.Kind == 1)
+        {
+            draft.Line.Length = ReadField("Длина");
+            draft.Line.A1 = ReadField("a1");
+            draft.Line.A2 = ReadField("a2");
+        }
+        draft.Transition = input.Transition == 0 ? 1 : input.Transition;
+        var transitionSize = ReadField("Переход, мм");
+        if (transitionSize.State == 0)
+        {
+            draft.Transition = 0;
+            draft.TransitionSize = 0;
+        }
+        else
+        {
+            if (transitionSize.Value <= 0) throw new FormatException("Размер перехода должен быть положительным числом.");
+            draft.TransitionSize = transitionSize.Value;
+        }
+        if (input.Kind == 0) draft.Approach = approach;
+        if (axis != 0)
+        {
+            var fixedCoordinate = new CcField { State = 3, Value = 0 };
+            if (axis == 1) draft.X = fixedCoordinate; else draft.Z = fixedCoordinate;
+            draft.Line.A1 = new CcField { State = 1, Value = axis == 1 ? 0 : 90 };
+            draft.Line.A2 = default;
+        }
+        return draft;
+    }
+
+    private void RefreshComputed()
+    {
+        if (input.Kind != 1 || fields.Count != 6) return;
+        CcBlock? solved = null;
+        try { solved = preview(Draft()); }
+        catch (FormatException) { /* Still typing an expression. */ }
+        catch (InvalidDataException) { /* Waiting for an earlier choice. */ }
+        foreach (var (name, entry) in fields)
+        {
+            if (name == "Переход, мм") continue;
+            CcField value = name switch { "X" => solved?.X ?? default, "Z" => solved?.Z ?? default,
+                "Длина" => solved?.Line.Length ?? default, "a1" => solved?.Line.A1 ?? default,
+                _ => solved?.Line.A2 ?? default };
+            bool calculated = string.IsNullOrWhiteSpace(entry.Text) && value.State != 0;
+            entry.Placeholder = calculated ? (name == "X" ? 2 * value.Value : value.Value).ToString("0.#####", CultureInfo.InvariantCulture) : "";
+            entry.PlaceholderColor = Color.FromArgb("#595959");
+            bool otherAngleGiven = name is "a1" or "a2" && string.IsNullOrEmpty(entry.Text) &&
+                !string.IsNullOrWhiteSpace(fields[name == "a1" ? "a2" : "a1"].Text);
+            bool fixedAxis = IsFixed(name) || otherAngleGiven;
+            entry.IsEnabled = !fixedAxis;
+            entry.IsReadOnly = calculated || fixedAxis;
+            if (axis != 0 && name == "a1") entry.Placeholder = axis == 1 ? "0" : "90";
+            entry.BackgroundColor = calculated || fixedAxis ? Color.FromArgb("#E6E6E6") : Colors.White;
+        }
+    }
+
+    private bool IsFixed(string name) => axis != 0 &&
+        (name is "a1" or "a2" || name == (axis == 1 ? "X" : "Z"));
 
     private CcField ReadField(string name)
     {
+        if (IsFixed(name)) return default;
         var text = fields[name].Text ?? "";
         if (string.IsNullOrWhiteSpace(text)) return default;
         if (!MobileNumber.Read(text, name is "X" or "Z", out double number, out bool relative))
             throw new FormatException($"Проверьте поле {name}.");
         if (relative && index == 0) throw new FormatException("Для приращения нужна предыдущая точка.");
+        if (name == "Переход, мм" && number <= 0) throw new FormatException("Размер перехода должен быть положительным числом.");
         return new CcField { State = relative ? 3 : 1, Value = name == "X" ? number / 2 : number };
     }
 
@@ -118,15 +329,7 @@ internal sealed class BlockEditor : ContentPage
         busy = true;
         try
         {
-            var draft = input;
-            draft.X = ReadField("X");
-            draft.Z = ReadField("Z");
-            if (input.Kind == 1)
-            {
-                draft.Line.Length = ReadField("Длина");
-                draft.Line.A1 = ReadField("a1");
-                draft.Line.A2 = ReadField("a2");
-            }
+            var draft = Draft();
             error.Text = "";
             if (!await apply(draft)) return;
             if (!adding) { await Navigation.PopModalAsync(); return; }

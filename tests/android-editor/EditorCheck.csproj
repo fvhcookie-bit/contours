@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../app/ContoursAndroid/BlockTransaction.cs;../../app/ContoursAndroid/MobileNumber.cs" />
+    <Compile Include="../../app/ContoursAndroid/BlockTransaction.cs;../../app/ContoursAndroid/MobileNumber.cs;../../app/ContoursAndroid/MobilePreview.cs;../../app/ContoursAndroid/PadInput.cs" />
     <Compile Include="../../app/ContoursApp/ContourDocument.cs;../../app/ContoursApp/ProjectReplay.cs;../../app/ContoursApp/NativeMethods.cs;../../app/ContoursApp/NumericExpression.cs" />
     <None Include="../../build/contour.dll" Link="contour.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

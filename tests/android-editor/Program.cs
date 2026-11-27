@@ -50,3 +50,24 @@ Check(MobileNumber.Calculate("-(6+6)", true, out string result) && result == "-1
 Check(MobileNumber.Calculate("--(1-4)", true, out result) && result == "++3", "Смена знака приращения в выражении");
 Check(!MobileNumber.Calculate("++2", false, out _), "Приращение разрешено только для координат");
 Check(!MobileNumber.Calculate("5/0", true, out _), "Деление на ноль отклоняется");
+var preview = MobilePreview.Calculate(original, 1, line);
+Check(preview?.Line.Length.Value == 12 && preview.Value.Line.Length.State == 2, "Предпросмотр длины без изменения заданных полей");
+Check(MobilePreview.Calculate(first, 1, ambiguous) == null, "До выбора варианта вычисленные поля пусты");
+Check(PadInput.Edit("1234", 1, 2, "8") == ("184", 2), "Клавиша заменяет выделение");
+Check(PadInput.Edit("1234", 2, 0, "Backspace") == ("134", 1), "Стирание перед курсором");
+Check(PadInput.Edit("1234", 1, 2, "Backspace") == ("14", 1), "Стирание выделения");
+Check(PadInput.Next(0, [true, true, false]) == 1 && PadInput.Next(1, [true, true, false]) == 0, "↵ переходит дальше, пропускает вычисленные поля и возвращается в начало");
+var cornerEnd = new CcBlock { Kind = 1, X = Given(0), Z = Given(-10) };
+var corner = await BlockTransaction.Apply(original, 2, cornerEnd, Unexpected) ?? throw new Exception();
+var transition = corner.Blocks[1].Input;
+transition.TransitionSize = 2;
+foreach (var kind in new[] { 1, 2 })
+{
+    transition.Transition = kind;
+    corner = await BlockTransaction.Apply(corner, 1, transition, Unexpected) ?? throw new Exception();
+    using var bytes = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(corner.Encode()));
+    using var rebuilt = ProjectReplay.Build(ContourDocument.ReadStream(bytes));
+    Check(rebuilt.Size == 3 && rebuilt.OutputCountScaled(2) == 4 && rebuilt.Block(1).Z.Value == -10,
+        $"Переход {kind}: теоретическая вершина сохранена, в выводе четыре участка");
+    Check(rebuilt.OutputLineScaled(2, 2).StartsWith(kind == 2 ? "R3" : "P3"), "Тип перехода восстановлен из файла");
+}

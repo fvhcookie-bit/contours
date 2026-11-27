@@ -51,7 +51,19 @@ internal sealed class ProfileDrawing : IDrawable
                                         (area.Height - 32) / Math.Max(1, top - bottom));
         float U(double z) => (float)(area.Center.X + (z - (left / 2 + right / 2)) * scale);
         float V(double x) => (float)(area.Center.Y - (x - (bottom / 2 + top / 2)) * scale);
-        canvas.StrokeColor = Colors.LightGray;
+        double step = Math.Pow(10, Math.Floor(Math.Log10(48 / scale)));
+        if (step * scale < 24) step *= 5;
+        double spacing = step * scale;
+        if (double.IsFinite(spacing) && spacing >= 1)
+        {
+            canvas.StrokeColor = Color.FromArgb("#ECECEC");
+            canvas.StrokeSize = 1;
+            for (double u = area.Left + ((U(0) - area.Left) % spacing + spacing) % spacing; u <= area.Right; u += spacing)
+                canvas.DrawLine((float)u, area.Top, (float)u, area.Bottom);
+            for (double v = area.Top + ((V(0) - area.Top) % spacing + spacing) % spacing; v <= area.Bottom; v += spacing)
+                canvas.DrawLine(area.Left, (float)v, area.Right, (float)v);
+        }
+        canvas.StrokeColor = Colors.Gray;
         canvas.StrokeSize = 1;
         if (V(0) >= area.Top && V(0) <= area.Bottom) canvas.DrawLine(area.Left, V(0), area.Right, V(0));
         if (U(0) >= area.Left && U(0) <= area.Right) canvas.DrawLine(U(0), area.Top, U(0), area.Bottom);

@@ -64,11 +64,15 @@ internal static class BlockTransaction
                     }
 
                     int[] order = Enumerable.Range(0, count).ToArray();
-                    if (!centers && count == 2 && ambiguousIndex > 0 &&
-                        SafeContour.TurningPreferred(temp.Start(ambiguousIndex), temp.Angle(ambiguousIndex - 1),
-                            temp.Alternative(ambiguousIndex, 0), temp.Alternative(ambiguousIndex, 1)) == 1)
-                        Array.Reverse(order);
-                    throw new ChoiceNeededException(ambiguousIndex, centers, order.Select(i => variants[i]).ToArray(), order);
+                    int preferred = !centers && count == 2 && ambiguousIndex > 0 && temp.Block(ambiguousIndex - 1).Kind != (int)CcKind.Point
+                        ? SafeContour.TurningPreferred(temp.Start(ambiguousIndex), temp.Angle(ambiguousIndex - 1),
+                            temp.Alternative(ambiguousIndex, 0), temp.Alternative(ambiguousIndex, 1)) : -1;
+                    if (preferred == 1) Array.Reverse(order);
+                    var cards = order.Select((i, position) =>
+                        $"Вариант {position + 1}{(preferred is 0 or 1
+                            ? position == 0 ? " — вероятный" : " — менее вероятный"
+                            : "")}|{variants[i]}").ToArray();
+                    throw new ChoiceNeededException(ambiguousIndex, centers, cards, order);
                 }, Describe);
                 if (input.Kind == (int)CcKind.Line && input.Line.Length.State == 1 &&
                     replay.Status(index) == (int)CcStatus.Solved)
@@ -77,7 +81,8 @@ internal static class BlockTransaction
                     var end = replay.Block(index);
                     double length = double.Hypot(end.X.Value - start.X, end.Z.Value - start.Z);
                     if (Math.Abs(length - input.Line.Length.Value) > 0.00001)
-                        throw new InvalidDataException("Длина отрезка не совпадает с расстоянием между его концами.");
+                        throw new InvalidDataException(
+                            $"Длина отрезка не совпадает: между концами {length.ToString("0.#####", CultureInfo.InvariantCulture)} мм, задано {input.Line.Length.Value.ToString("0.#####", CultureInfo.InvariantCulture)} мм.");
                 }
                 return candidate;
             }
