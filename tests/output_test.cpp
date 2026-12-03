@@ -214,3 +214,24 @@ TEST(Output, ChamferRejectsParallelAndIntersectionOutsideOutgoingSegment) {
         EXPECT_EQ(c.append(next), AppendResult::InvalidTransition);
     EXPECT_EQ(c.size(), 2u);
 }
+
+TEST(Output, EndTrimsOnlyOutputAndRejectsImpossibleReplacement) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(10, 0)), AppendResult::Ok);
+    ASSERT_EQ(contour.append(lineToEnd(10, -10)), AppendResult::Ok);
+    const auto original = formatContour(contour, 2.0);
+    ASSERT_TRUE(contour.setEnd({contour::TransitionKind::Round, 1, 1}));
+    const auto rounded = formatContour(contour, 2.0);
+    ASSERT_EQ(rounded.size(), 3u);
+    EXPECT_EQ(rounded.at(1), "P2 - X20.000 Z-9.000");
+    EXPECT_EQ(rounded.at(2), "R3 - X22.000 Z-10.000 R1.000");
+    EXPECT_FALSE(contour.setEnd({contour::TransitionKind::Round, 12, 1}));
+    EXPECT_EQ(formatContour(contour, 2.0), rounded);
+    ASSERT_TRUE(contour.setEnd({contour::TransitionKind::Chamfer, 1, 1}));
+    const auto beveled = formatContour(contour, 2.0);
+    ASSERT_EQ(beveled.size(), 3u);
+    EXPECT_EQ(beveled.at(1), rounded.at(1));
+    EXPECT_EQ(beveled.at(2), "P3 - X22.000 Z-10.000");
+    ASSERT_TRUE(contour.setEnd({}));
+    EXPECT_EQ(formatContour(contour, 2.0), original);
+}

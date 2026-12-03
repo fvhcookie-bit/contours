@@ -1,0 +1,15 @@
+<Window x:Class="ContoursApp.LocalAllowanceWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Припуск блока" Width="340" Height="300" WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
+    <StackPanel Margin="16">
+        <CheckBox x:Name="Enabled" Content="Задать локальный припуск" Margin="0,0,0,12"/>
+        <CheckBox x:Name="Normal" Content="По нормали (X — в радиусах)" Margin="0,0,0,8"/>
+        <TextBlock Text="X, мм (на радиус)"/><TextBox x:Name="XValue" Margin="0,2,0,8"/>
+        <TextBlock Text="Z, мм"/><TextBox x:Name="ZValue" Margin="0,2,0,14"/>
+        <TextBlock x:Name="Error" Foreground="DarkRed" TextWrapping="Wrap"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Без локального" Click="Clear" Margin="0,0,8,0" Padding="8,4"/>
+            <Button Content="Отмена" IsCancel="True" Margin="0,0,8,0" Padding="8,4"/>
+            <Button Content="Принять" IsDefault="True" Click="Accept" Padding="8,4"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

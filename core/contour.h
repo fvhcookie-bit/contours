@@ -29,6 +29,8 @@ enum class AppendResult {
 class Contour {
 public:
     Contour() = default;
+    bool setEnd(Transition end);
+    Transition endTransition() const { return end_; }
 
     AppendResult append(const Element &block);
     std::size_t size() const;
@@ -130,6 +132,7 @@ private:
     // --- Шаги добавления блока (диспетчер — в append). ---
 
     // Шаг 0: первый блок контура — точка с координатами; иначе отказ Empty.
+    Transition end_;
     bool hasTransitions_ = false;
     AppendResult appendChecked(const Element &input);
     bool applyAlternative(std::size_t index, Variant which);

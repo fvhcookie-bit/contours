@@ -9,6 +9,7 @@ namespace ContoursApp;
 public sealed class ContourPlot : FrameworkElement
 {
     private readonly List<(int Index, Geometry Geometry, bool IsPoint)> shapes = new();
+    private readonly List<(Geometry Geometry, bool IsPoint)> allowanceShapes = new();
     private Rect bounds = Rect.Empty;
     private int selected = -1;
     private double zoom = 1;
@@ -94,9 +95,15 @@ public sealed class ContourPlot : FrameworkElement
 
     internal void UpdateContour(SafeContour contour)
     {
+        UpdateContour(contour.Profile(), contour, null);
+    }
+
+    internal void UpdateContour(CcProfilePart[] profile, SafeContour source, CcProfilePart[]? allowance)
+    {
         shapes.Clear();
+        allowanceShapes.Clear();
         bounds = Rect.Empty;
-        foreach (var part in contour.Profile())
+        (Geometry Shape, bool IsPoint) MakeShape(CcProfilePart part)
         {
             Point end = new(part.End.Z, -part.End.X);
             bool point = part.Kind == (int)CcKind.Point;
@@ -104,16 +111,28 @@ public sealed class ContourPlot : FrameworkElement
             Geometry shape;
             if (part.Kind == (int)CcKind.Arc)
             {
-                var b = contour.Block(part.Source);
+                var b = source.Block(part.Source);
                 b.Arc.I.Value = part.Center.X;
                 b.Arc.K.Value = part.Center.Z;
                 b.Arc.Direction = part.Direction;
                 shape = Arc(start, end, b);
             }
             else shape = new LineGeometry(start, end);
+            return (shape, point);
+        }
+        foreach (var part in profile)
+        {
+            var (shape, point) = MakeShape(part);
             shapes.Add((part.Source, shape, point));
             bounds.Union(shape.Bounds);
         }
+        if (allowance != null)
+            foreach (var part in allowance)
+            {
+                var item = MakeShape(part);
+                allowanceShapes.Add(item);
+                bounds.Union(item.Shape.Bounds);
+            }
         if (shapes.Count == 0) ResetView();
         InvalidateVisual();
     }
@@ -175,6 +194,18 @@ public sealed class ContourPlot : FrameworkElement
                 var geometry = item.Geometry.Clone();
                 geometry.Transform = transform;
                 dc.DrawGeometry(null, new Pen(brush, item.Index == selected ? 3 : 1.7), geometry);
+            }
+        }
+        foreach (var item in allowanceShapes)
+        {
+            var pen = new Pen(Brushes.Crimson, item.IsPoint ? 2.5 : 2.2) { DashStyle = DashStyles.Dash };
+            if (item.IsPoint)
+                dc.DrawEllipse(Brushes.Crimson, null, transform.Transform(((LineGeometry)item.Geometry).StartPoint), 4, 4);
+            else
+            {
+                var geometry = item.Geometry.Clone();
+                geometry.Transform = transform;
+                dc.DrawGeometry(null, pen, geometry);
             }
         }
     }

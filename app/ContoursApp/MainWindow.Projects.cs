@@ -23,10 +23,11 @@ public partial class MainWindow
             blocks.Add(new ProjectBlock
             {
                 Input = contour.BlockGiven(i),
+                Allowance = blockAllowances.GetValueOrDefault(i),
                 EndChoice = chosenVariantByIndex.TryGetValue(i, out int end) ? end : null,
                 CenterChoice = chosenArcCenterByIndex.TryGetValue(i, out int center) ? center : null
             });
-        return new ContourDocument { Version = 1, Blocks = blocks, Pending = pendingInput };
+        return new ContourDocument { Version = 1, Blocks = blocks, Pending = pendingInput, End = endSettings };
     }
 
     private void UpdateProjectTitle()
@@ -117,12 +118,16 @@ public partial class MainWindow
     {
         ExitEditMode();
         contour.Dispose(); contour = replacement;
+        ResetAllowancePreview();
         chosenVariantByIndex.Clear(); chosenArcCenterByIndex.Clear();
+        blockAllowances.Clear();
         for (int i = 0; i < document.Blocks.Count; i++)
         {
             if (document.Blocks[i].EndChoice is int end) chosenVariantByIndex[i] = end;
             if (document.Blocks[i].CenterChoice is int center) chosenArcCenterByIndex[i] = center;
+            if (document.Blocks[i].Allowance is { } allowance) blockAllowances[i] = allowance;
         }
+        endSettings = document.End;
         HideAlternativePanel();
         TransitionSizeBox.Clear();
         TransitionKindBox.SelectedIndex = 0;
@@ -162,12 +167,14 @@ public partial class MainWindow
     private void DeleteBlock()
     {
         int index = BlocksList.SelectedIndex;
-        if (index < 0) { ResultText.Text = "Выберите блок в списке."; return; }
+        if (index == contour.Size) { ResultText.Text = "Блок End нельзя удалить как геометрический блок."; return; }
+        if (index < 0 || index >= contour.Size) { ResultText.Text = "Выберите блок в списке."; return; }
         if (index == 0 && contour.Size > 1) { Report("Начальная точка нужна следующим блокам. Для очистки выберите «Новый контур»."); return; }
         if (MessageBox.Show(this, $"Удалить блок №{index + 1} и пересчитать контур?", "Удаление блока",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var document = Snapshot();
         document.Blocks.RemoveAt(index);
+        var preservedAllowances = document.Blocks.Select(x => x.Allowance).ToArray();
         if (index == contour.Size - 1) document.Pending = null;
         try
         {
@@ -206,7 +213,8 @@ public partial class MainWindow
                 }
                 catch (Exception ex) when (FileError(ex)) { Report(ex.Message); }
                 break;
-            case "About": Report($"Contours {Assembly.GetExecutingAssembly().GetName().Version}\nКалькулятор открытых токарных профилей X/Z."); break;
+            case "Help": new HelpWindow { Owner = this }.Show(); break;
+            case "About": new AboutWindow { Owner = this }.ShowDialog(); break;
             case "Accept":
                 if (AlternativePanel.Visibility == Visibility.Visible) ChooseAlternative(pendingAlternativeWhich0);
                 else AddBlock_Click(this, new RoutedEventArgs());

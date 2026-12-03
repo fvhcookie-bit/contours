@@ -68,6 +68,33 @@ public struct CcProfilePart {
     public int Kind, Direction, Source;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+public struct CcAllowance
+{
+    public double X, Z;
+    public int Mode; // 0 — по осям, 1 — по нормали (расстояние в X), 2/3 — общий припуск слева/справа
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct CcAllowanceIntersectionChoice
+{
+    public int Boundary;
+    public CcPoint First, Second;
+}
+
+internal sealed class AllowanceChoiceException : InvalidOperationException
+{
+    public int Boundary { get; }
+    public CcPoint[] Points { get; }
+
+    internal AllowanceChoiceException(CcAllowanceIntersectionChoice choice)
+        : base($"Выберите точку пересечения на границе №{choice.Boundary + 1}.")
+    {
+        Boundary = choice.Boundary;
+        Points = [choice.First, choice.Second];
+    }
+}
+
 internal static class NativeMethods
 {
 #if ANDROID
@@ -75,8 +102,15 @@ internal static class NativeMethods
 #else
     private const string Library = "contour.dll";
 #endif
+    [DllImport(Library, EntryPoint = "contour_set_end", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int SetEnd(IntPtr handle, int kind, double size, int direction);
     [DllImport(Library, EntryPoint = "contour_profile", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int Profile(IntPtr handle, [Out] CcProfilePart[]? parts, int capacity);
+    [DllImport(Library, EntryPoint = "contour_machining_result", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int AllowanceResult(IntPtr handle, [In] CcAllowance[] allowances, int count,
+        [In] int[] choices, int choiceCount, double toolRadius, int toolLeft, int toolTip,
+        int scaleX, [Out] CcProfilePart[]? parts, int capacity, [Out] byte[]? text, int textCapacity,
+        out int partCount, out int textBytes, out int failedSource, out CcAllowanceIntersectionChoice pending);
     [DllImport(Library, EntryPoint = "contour_create", CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr ContourCreate();
     [DllImport(Library, EntryPoint = "contour_destroy", CallingConvention = CallingConvention.Cdecl)]
@@ -132,6 +166,13 @@ internal sealed class SafeContour : IDisposable
         if (handle == IntPtr.Zero) throw new InvalidOperationException("Не удалось создать контур ядра.");
     }
 
+    public void SetEnd(EndSettings end)
+    {
+        end.Validate();
+        if (NativeMethods.SetEnd(handle, end.Transition, end.Size, end.Direction) != 1)
+            throw new System.IO.InvalidDataException("Не удалось построить конечный переход End. Проверьте направление выхода, размер и последний элемент.");
+    }
+
     public CcProfilePart[] Profile()
     {
         int count = NativeMethods.Profile(handle, null, 0);
@@ -140,6 +181,38 @@ internal sealed class SafeContour : IDisposable
         if (count > 0 && NativeMethods.Profile(handle, parts, count) != count)
             throw new InvalidOperationException("Ошибка чтения профиля");
         return parts;
+    }
+
+    public (CcProfilePart[] Parts, string Text) AllowanceResult(CcAllowance[] allowances) =>
+        AllowanceResult(allowances, []);
+
+    public (CcProfilePart[] Parts, string Text) AllowanceResult(CcAllowance[] allowances, int[] choices, double toolRadius = 0, bool toolLeft = true, int toolTip = 3)
+    {
+        ArgumentNullException.ThrowIfNull(allowances);
+        ArgumentNullException.ThrowIfNull(choices);
+        static void Check(int status, int failedSource, CcAllowanceIntersectionChoice pending)
+        {
+            if (status == 0) return;
+            if (status == 6) throw new AllowanceChoiceException(pending);
+            string detail = status switch
+            {
+                1 => "Проверьте параметры припуска.",
+                2 => "Завершите построение блока и выбор решения перед расчётом припуска.",
+                7 => "Для выбранной стороны и радиуса инструмента не удалось построить траекторию.",
+                3 => "Не удалось построить участок с заданным припуском.",
+                _ => "Не удалось получить профиль с припуском."
+            };
+            throw new InvalidOperationException(failedSource >= 0 ? $"Блок №{failedSource + 1}. {detail}" : detail);
+        }
+        int status = NativeMethods.AllowanceResult(handle, allowances, allowances.Length, choices, choices.Length, toolRadius, toolLeft ? 1 : 0, toolTip, 2,
+            null, 0, null, 0, out int count, out int bytes, out int source, out var pending);
+        Check(status, source, pending);
+        var parts = new CcProfilePart[count];
+        var text = new byte[bytes];
+        status = NativeMethods.AllowanceResult(handle, allowances, allowances.Length, choices, choices.Length, toolRadius, toolLeft ? 1 : 0, toolTip, 2,
+            parts, parts.Length, text, text.Length, out count, out bytes, out source, out pending);
+        Check(status, source, pending);
+        return (parts, Encoding.ASCII.GetString(text, 0, bytes - 1).Replace("\n", Environment.NewLine));
     }
     public int Append(ref CcBlock block) => NativeMethods.ContourAppend(handle, ref block);
     public int Size => NativeMethods.ContourSize(handle);

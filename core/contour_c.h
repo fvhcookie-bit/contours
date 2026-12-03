@@ -80,6 +80,52 @@ typedef struct {
     double radius;
     int kind, direction, source;
 } CCProfilePart;
+enum {
+    CC_ALLOWANCE_AXES = 0,
+    CC_ALLOWANCE_NORMAL = 1,
+    CC_ALLOWANCE_STOCK_LEFT = 2,
+    CC_ALLOWANCE_STOCK_RIGHT = 3
+};
+typedef struct {
+    double x, z;  // мм: радиусная координата X, либо знаковое смещение по нормали в x
+    int mode;
+} CCAllowance;
+enum {
+    CC_RESULT_OK = 0,
+    CC_RESULT_INVALID = 1,
+    CC_RESULT_UNSOLVED = 2,
+    CC_RESULT_GEOMETRY = 3,
+    CC_RESULT_BUFFER = 4,
+    CC_RESULT_ERROR = 5,
+    CC_RESULT_CHOICE = 6, CC_RESULT_TOOL = 7
+};
+typedef struct {
+    int boundary;
+    CCPoint first, second;
+} CCAllowanceIntersectionChoice;
+// Припуск каждого исходного блока; порядок совпадает с contour_block.
+// Для запроса размеров передать оба буфера NULL. text_bytes включает завершающий NUL.
+// Результат записывается целиком. failed_source — индекс с нуля либо -1.
+int contour_allowance_result(ContourC *handle, const CCAllowance *allowances, int count,
+                             int scale_x, CCProfilePart *parts, int capacity, char *text,
+                             int text_capacity, int *part_count, int *text_bytes,
+                             int *failed_source);
+// Границы нумеруются с нуля вдоль фактического профиля, включая фаски/скругления.
+// choices[b] задаёт вариант 0 или 1. Значение -1 либо отсутствующая запись означает
+// незаданный выбор. CC_RESULT_CHOICE возвращает две точки в единицах ядра (X по радиусу)
+// и номер границы в choice. В этом случае выходные буферы профиля и текста не заполняются.
+int contour_machining_result(ContourC *handle, const CCAllowance *allowances,
+                                          int count, const int *choices, int choice_count, double tool_radius, int tool_left, int tool_tip,
+                                          int scale_x, CCProfilePart *parts, int capacity,
+                                          char *text, int text_capacity, int *part_count,
+                                          int *text_bytes, int *failed_source,
+                                          CCAllowanceIntersectionChoice *choice);
+int contour_allowance_result_with_choices(ContourC *handle, const CCAllowance *allowances,
+                                          int count, const int *choices, int choice_count,
+                                          int scale_x, CCProfilePart *parts, int capacity,
+                                          char *text, int text_capacity, int *part_count,
+                                          int *text_bytes, int *failed_source,
+                                          CCAllowanceIntersectionChoice *choice);
 int contour_append_transition(ContourC *handle, const CCTransitionBlock *input);
 CCTransitionBlock contour_transition_block(ContourC *handle, int index);
 CCTransitionBlock contour_transition_block_given(ContourC *handle, int index);
@@ -113,6 +159,8 @@ double contour_angle(ContourC *handle, int index);
 int contour_turning_preferred(double start_x, double start_z, double previous_angle_rad,
                               double first_x, double first_z, double second_x, double second_z);
 void contour_clear(ContourC *handle);
+// Independent terminal transition, direction: 0=+Z, 1=+X, 2=-Z, 3=-X.
+int contour_set_end(ContourC *handle, int kind, double size, int direction);
 
 #ifdef __cplusplus
 }

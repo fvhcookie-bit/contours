@@ -21,6 +21,8 @@ std::optional<std::vector<ProfilePart>> buildProfile(const Contour &contour);
 
 // Форматирует решённую часть контура. Обход останавливается на первом
 // Multiple или Underdetermined; этот блок и последующие не выводятся.
+std::vector<std::string> formatProfile(const std::vector<ProfilePart> &profile, double scale_x);
+
 std::vector<std::string> formatContour(const Contour &contour, double scale_x = 1.0);
 
 }  // namespace contour

@@ -38,7 +38,7 @@ internal static class BlockTransaction
         }
         else
         {
-            candidate.Blocks[index] = new ProjectBlock { Input = input };
+            candidate.Blocks[index] = new ProjectBlock { Input = input, Allowance = candidate.Blocks[index].Allowance };
             for (int i = index + 1; i < candidate.Blocks.Count; i++)
             {
                 candidate.Blocks[i].EndChoice = null;
@@ -113,6 +113,7 @@ internal static class BlockTransaction
             blocks.Add(new ProjectBlock
             {
                 Input = block.Input,
+                Allowance = block.Allowance,
                 EndChoice = block.EndChoice,
                 CenterChoice = block.CenterChoice
             });
@@ -122,7 +123,8 @@ internal static class BlockTransaction
         {
             Version = original.Version,
             Blocks = blocks,
-            Pending = original.Pending
+            Pending = original.Pending,
+            End = original.End
         };
     }
 

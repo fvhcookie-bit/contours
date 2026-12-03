@@ -71,3 +71,65 @@ foreach (var kind in new[] { 1, 2 })
         $"Переход {kind}: теоретическая вершина сохранена, в выводе четыре участка");
     Check(rebuilt.OutputLineScaled(2, 2).StartsWith(kind == 2 ? "R3" : "P3"), "Тип перехода восстановлен из файла");
 }
+Check(PadInput.Edit("5", 1, 0, "Backspace") == ("", 0) && PadInput.Edit("", 0, 0, "7") == ("7", 1), "Последнюю цифру можно стереть и ввести новое значение");
+var viewport = new ProfileViewport();
+viewport.Move(0, 0, 20, -10, 1);
+Check(viewport.X == 20 && viewport.Y == -10, "Панорамирование по двум осям");
+viewport.Move(40, 10, 45, 12, 2);
+Check(viewport.Zoom == 2 && viewport.X == 5 && viewport.Y == -28, "Увеличение вокруг движущейся середины жеста");
+viewport.Move(0, 0, 0, 0, 100);
+viewport.Move(5, 5, 8, 9, 2);
+Check(viewport.Zoom == 16 && viewport.X == 43 && viewport.Y == -220, "Перемещение на пределе масштаба");
+var gesture = new ProfileViewport();
+gesture.Track(1, 0, 0, 0, false);
+gesture.Track(1, 10, 5, 0, true);
+gesture.Track(2, 40, 5, 20, false);
+gesture.Track(2, 40, 5, 40, true);
+gesture.Track(1, 60, 5, 0, false);
+gesture.Track(1, 63, 9, 0, true);
+Check(gesture.Zoom == 2 && gesture.X == -17 && gesture.Y == 9, "Переход один-два-один без скачка");
+gesture.EndGesture();
+gesture.Track(1, -200, -100, 0, false);
+Check(gesture.X == -17 && gesture.Y == 9, "Новое касание сохраняет положение");
+gesture.Move(0, 0, 0, 0, 0.001);
+Check(gesture.Zoom == 0.25, "Нижняя граница масштаба");
+
+var cone = new ContourDocument { Version = 1, Blocks = [
+    new ProjectBlock { Input = new CcBlock { Kind = 0, X = Given(10), Z = Given(0) } },
+    new ProjectBlock { Input = new CcBlock { Kind = 1, X = Given(20), Z = Given(-10) } }
+] };
+using var coneKernel = ProjectReplay.Build(cone);
+string nominal = string.Join(Environment.NewLine, Enumerable.Range(0, 2).Select(i => coneKernel.OutputLineScaled(i, 2)));
+Check(new AllowancePreviewSettings().Calculate(coneKernel).Text == nominal, "Нулевой припуск сохраняет лист P/R построчно");
+var stock = new AllowancePreviewSettings { GlobalX = 0.2, GlobalZ = 0.1, Left = false };
+var stockCone = stock.Calculate(coneKernel);
+Check(stockCone.Text == "P1 - X20.600 Z0.000" + Environment.NewLine + "P2 - X40.600 Z-10.000" &&
+    Math.Abs(stockCone.Parts[1].End.X - 20.3) < 1e-8, "Открытый конус: координаты наложения и листа совпадают");
+stock.LocalFirst = stock.LocalLast = 2;
+Check(stock.Calculate(coneKernel).Text == nominal, "Локальный ноль заменяет общий припуск");
+
+var quarter = new ContourDocument { Version = 1, Blocks = [
+    new ProjectBlock { Input = new CcBlock { Kind = 0, X = Given(5), Z = Given(0) } },
+    new ProjectBlock { Input = new CcBlock { Kind = 2, X = Given(0), Z = Given(-5),
+        Radius = Given(5), Arc = new CcArcInput { I = Given(0), K = Given(0), Direction = 0 } } }
+] };
+using var arcKernel = ProjectReplay.Build(quarter);
+var arcSettings = new AllowancePreviewSettings { GlobalX = 0.2, GlobalZ = 0.1, Left = false };
+var arcSelections = new AllowanceSelections();
+for (int attempt = 0; ; attempt++)
+{
+    try
+    {
+        var shifted = arcSettings.Calculate(arcKernel, arcSelections.Values);
+        var arc = shifted.Parts[^1];
+        Check(Math.Abs(arc.Radius - 5.2) < 1e-8 && Math.Abs(arc.End.Z + 5) < 1e-8 &&
+              shifted.Text.Contains("Z-5.000 R5.200"), "R5 с припуском: дуга ограничена Z−5 и выведена как R5,200");
+        break;
+    }
+    catch (AllowanceChoiceException choice) when (attempt < 2)
+    {
+        // Operator selects the intersection with larger radial X for this example.
+        int selectedIndex = choice.Points[0].X > choice.Points[1].X ? 0 : 1;
+        arcSelections.Select(choice.Boundary, selectedIndex);
+    }
+}

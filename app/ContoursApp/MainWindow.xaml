@@ -20,6 +20,7 @@
                 <MenuItem Header="Настройки…" Tag="Settings" Click="MenuCommand"/>
             </MenuItem>
             <MenuItem Header="_Справка">
+                <MenuItem Header="Справка по программе…" Tag="Help" Click="MenuCommand"/>
                 <MenuItem Header="О программе…" Tag="About" Click="MenuCommand"/>
             </MenuItem>
         </Menu>
@@ -29,6 +30,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition x:Name="RailWidth" Width="72"/><ColumnDefinition Width="*"/><ColumnDefinition Width="290"/></Grid.ColumnDefinitions>
                 <DockPanel Margin="0,0,6,0">
                     <Button DockPanel.Dock="Top" x:Name="RailToggle" Content="Развернуть" Focusable="False" Click="ToggleRail" Padding="2,6"/>
+                    <Button DockPanel.Dock="Bottom" Content="Припуск блока" ToolTip="Настроить припуск выбранного блока" Click="EditLocalAllowance_Click" Padding="3,6"/>
                     <Button DockPanel.Dock="Bottom" Content="Новый" ToolTip="Новый контур" Click="Clear_Click" Padding="3,6"/>
                     <Button DockPanel.Dock="Bottom" Tag="Delete" Content="Удалить" ToolTip="Удалить выбранный блок" Click="MenuCommand" Padding="3,6"/>
                     <Button DockPanel.Dock="Bottom" x:Name="EditButton" Content="Правка" Click="EditBlock_Click" Padding="3,6"/>
@@ -79,7 +81,12 @@
                 </ScrollViewer>
             </Grid>
         </TabItem>
-        <TabItem Header="Вывод D-009"><TextBox x:Name="OutputTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" Foreground="#F0F0F0" Background="#1E1E1E" Padding="12"/></TabItem>
+        <TabItem Header="Вывод" x:Name="OutputTab"><Grid Margin="12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Orientation="Horizontal">
+                <TextBlock Text="Результат: " VerticalAlignment="Center" Margin="0,0,6,0"/><ComboBox x:Name="OutputModeBox" Width="190" SelectedIndex="0" SelectionChanged="AllowanceInput_Changed"><ComboBoxItem Content="Исходный профиль"/><ComboBoxItem Content="С припуском"/><ComboBoxItem Content="Траектория инструмента"/></ComboBox>
+            </StackPanel></ScrollViewer>
+            <DockPanel Grid.Row="1"><WrapPanel DockPanel.Dock="Top" x:Name="AllowanceChoices"/><TextBox x:Name="OutputTextBox" Margin="0,8,0,0" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" Foreground="#F0F0F0" Background="#1E1E1E" Padding="12"/></DockPanel>
+        </Grid></TabItem>
     </TabControl>
     </DockPanel>
 </Window>

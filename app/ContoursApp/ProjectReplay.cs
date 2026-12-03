@@ -41,6 +41,7 @@ internal static class ProjectReplay
             if (document.Pending is CcBlock draft &&
                 (CcAppendResult)temp.Append(ref draft) != CcAppendResult.Ambiguous)
                 throw new InvalidDataException("Не удалось восстановить отложенный выбор точки стыка.");
+            temp.SetEnd(document.End);
             return temp;
         }
         catch { temp.Dispose(); throw; }

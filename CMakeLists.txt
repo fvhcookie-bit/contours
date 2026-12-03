@@ -15,6 +15,8 @@ add_library(contour_core
     core/arc_solver.cpp
     core/line_solver.cpp
     core/output.cpp
+    core/allowance.cpp
+    core/tool_path.cpp
     core/contour_c.cpp
 )
 

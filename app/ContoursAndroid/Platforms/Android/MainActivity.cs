@@ -21,5 +21,6 @@ public class MainActivity : MauiAppCompatActivity
 [Application]
 public class MainApplication(IntPtr handle, JniHandleOwnership ownership) : MauiApplication(handle, ownership)
 {
-    protected override MauiApp CreateMauiApp() => MauiApp.CreateBuilder().UseMauiApp<App>().Build();
+    protected override MauiApp CreateMauiApp() => MauiApp.CreateBuilder().UseMauiApp<App>()
+        .ConfigureMauiHandlers(handlers => handlers.AddHandler<PadEntry, PadEntryHandler>()).Build();
 }

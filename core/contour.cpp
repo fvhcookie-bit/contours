@@ -376,9 +376,22 @@ bool Contour::validSolvedJoints() const {
     return true;
 }
 
+bool Contour::setEnd(Transition end) {
+    if ((end.kind != TransitionKind::None && end.kind != TransitionKind::Chamfer &&
+         end.kind != TransitionKind::Round) || !std::isfinite(end.size) || end.approach < 0 ||
+        end.approach > 3 || (end.kind == TransitionKind::None ? end.size != 0 : end.size <= 0))
+        return false;
+    Contour trial = *this;
+    trial.end_ = end;
+    if (!buildProfile(trial))
+        return false;
+    end_ = end;
+    return true;
+}
+
 AppendResult Contour::append(const Element &input) {
     const auto t = input.transition;
-    if (!hasTransitions_ && t.kind == TransitionKind::None)
+    if (!hasTransitions_ && end_.kind == TransitionKind::None && t.kind == TransitionKind::None)
         return appendChecked(input);
     if (t.kind != TransitionKind::None &&
         (input.kind == ElementKind::Arc || !std::isfinite(t.size) || t.size <= 0 ||
@@ -1372,7 +1385,7 @@ Point Contour::alternative(std::size_t index, Variant which) const {
 }
 
 bool Contour::resolveAlternative(std::size_t index, Variant which) {
-    if (!hasTransitions_)
+    if (!hasTransitions_ && end_.kind == TransitionKind::None)
         return applyAlternative(index, which);
     Contour trial = *this;
     if (!trial.applyAlternative(index, which) || !buildProfile(trial))
@@ -1434,7 +1447,7 @@ Point Contour::arcCenterAlternative(std::size_t index, Variant which) const {
 }
 
 bool Contour::resolveArcCenterAlternative(std::size_t index, Variant which) {
-    if (!hasTransitions_)
+    if (!hasTransitions_ && end_.kind == TransitionKind::None)
         return applyArcCenter(index, which);
     Contour trial = *this;
     if (!trial.applyArcCenter(index, which) || !buildProfile(trial))

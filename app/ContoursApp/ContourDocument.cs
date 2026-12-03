@@ -8,6 +8,17 @@ internal sealed class ContourDocument
 {
     public required int Version { get; init; }
     public required List<ProjectBlock> Blocks { get; init; }
+    [JsonIgnore]
+    public EndSettings End { get; set; } = new();
+
+    [JsonPropertyName("End")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EndSettings? StoredEnd
+    {
+        get => End == EndSettings.Default ? null : End;
+        set => End = value ?? throw new InvalidDataException("Пустые настройки End.");
+    }
+
     public CcBlock? Pending { get; set; }
 
     private static readonly JsonSerializerOptions Format = new()
@@ -36,7 +47,9 @@ internal sealed class ContourDocument
             if (entry == null || entry.EndChoice < 0 || entry.CenterChoice < 0)
                 throw new InvalidDataException("Повреждена запись о выборе решения.");
             Validate(entry.Input);
+            entry.Allowance?.Validate();
         }
+        document.End.Validate();
         if (document.Pending is CcBlock draft) Validate(draft);
         return document;
     }
@@ -73,7 +86,59 @@ internal sealed class ContourDocument
 
 internal sealed class ProjectBlock
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlockAllowance? Allowance { get; set; }
     public required CcBlock Input { get; init; }
     public int? EndChoice { get; set; }
     public int? CenterChoice { get; set; }
+}
+
+internal sealed record BlockAllowance
+{
+    public bool Normal { get; init; }
+    public double X { get; init; }
+    public double Z { get; init; }
+
+    internal void Validate()
+    {
+        if (!double.IsFinite(X) || !double.IsFinite(Z) || (Normal && Z != 0))
+            throw new InvalidDataException("Проверьте локальный припуск блока.");
+    }
+}
+
+internal sealed record EndSettings
+{
+    public static EndSettings Default { get; } = new();
+    public int Transition { get; init; }
+    public double Size { get; init; }
+    public int Direction { get; init; }
+    public double GlobalX { get; init; }
+    public double GlobalZ { get; init; }
+    public bool Diameter { get; init; }
+    public bool Left { get; init; } = true;
+    public bool ToolEnabled { get; init; }
+    public double ToolRadius { get; init; }
+    public int ToolTip { get; init; } = 3;
+    public bool ToolLeft { get; init; } = true;
+
+    internal void Validate()
+    {
+        if (Transition is < 0 or > 2 || Direction is < 0 or > 3 || !double.IsFinite(Size) ||
+            (Transition == 0 ? Size != 0 : Size <= 0))
+            throw new InvalidDataException("Проверьте размер перехода и направление выхода End.");
+        if (!double.IsFinite(GlobalX) || !double.IsFinite(GlobalZ) || GlobalX < 0 || GlobalZ < 0)
+            throw new InvalidDataException("Припуск End должен быть конечным и неотрицательным.");
+        if (ToolTip is < 1 or > 8 || !double.IsFinite(ToolRadius) || ToolRadius < 0)
+            throw new InvalidDataException("Проверьте радиус вершины и номер Tool Tip.");
+    }
+
+    internal (CcProfilePart[] Parts, string Text) Calculate(SafeContour contour, IReadOnlyList<ProjectBlock> blocks, bool tool, int[] choices)
+    {
+        Validate();
+        if (tool && !ToolEnabled) throw new InvalidOperationException("Включите коррекцию инструмента в End.");
+        var settings = blocks.Select(block => block.Allowance is { } local
+            ? new CcAllowance { Mode = local.Normal ? 1 : 0, X = local.X, Z = local.Z }
+            : new CcAllowance { Mode = Left ? 2 : 3, X = GlobalX, Z = GlobalZ }).ToArray();
+        return contour.AllowanceResult(settings, choices, tool ? ToolRadius : 0, ToolLeft, ToolTip);
+    }
 }

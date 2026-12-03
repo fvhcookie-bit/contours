@@ -12,6 +12,11 @@ internal sealed class Viewer : ContentPage
     private readonly HorizontalStackLayout blocks = new();
     private readonly Label listing = new() { FontFamily = "monospace", TextColor = Colors.Black };
     private readonly ScrollView output;
+    private readonly Picker outputChoice;
+    private readonly Button localAllowanceSettings;
+    private readonly Button endMarker;
+    private readonly AllowanceSelections allowanceSelections = new();
+    private readonly VerticalStackLayout jointChoices = new();
     private readonly Label filename = new() { Text = "Откройте проект .contour", TextColor = Colors.Black };
     private readonly Label status = new() { Text = "Контур пуст", TextColor = Colors.DimGray, Padding = 10 };
     private ContourDocument document = EmptyProject();
@@ -19,35 +24,48 @@ internal sealed class Viewer : ContentPage
     private AndroidProjectFile? currentFile;
     private readonly Grid drawer = new() { IsVisible = false, BackgroundColor = Color.FromArgb("#66000000") };
     private bool fileAction;
+    private CcProfilePart[]? allowanceParts;
+    private int selectedBlock = -1;
 
     private readonly Button add = MobileButtons.Create("Добавить блок", true);
     private static ContourDocument EmptyProject() => new() { Version = 1, Blocks = [] };
-    private float initialZoom = 1;
 
     public Viewer()
     {
         BackgroundColor = Colors.White;
 
         graph.Drawable = drawing;
-        var pinch = new PinchGestureRecognizer();
-        pinch.PinchUpdated += (_, e) =>
+        graph.HandlerChanging += (_, e) =>
         {
-            if (e.Status == GestureStatus.Started) initialZoom = drawing.Zoom;
-            if (e.Status != GestureStatus.Running) return;
-            initialZoom = Math.Clamp(initialZoom * (float)e.Scale, 0.25f, 16);
-            drawing.Zoom = initialZoom;
-            graph.Invalidate();
+            if (e.OldHandler?.PlatformView is Android.Views.View oldView) oldView.Touch -= Navigate;
+            drawing.Viewport.EndGesture();
         };
-        graph.GestureRecognizers.Add(pinch);
-        var swipe = new SwipeGestureRecognizer { Direction = SwipeDirection.Right, Threshold = 55 };
-        swipe.Swiped += (_, _) => drawer.IsVisible = true;
-        graph.GestureRecognizers.Add(swipe);
+        graph.HandlerChanged += (_, _) =>
+        {
+            if (graph.Handler?.PlatformView is Android.Views.View view) view.Touch += Navigate;
+        };
         var menu = MobileButtons.Create("☰");
         SemanticProperties.SetDescription(menu, "Меню проекта");
         menu.Clicked += (_, _) => drawer.IsVisible = true;
         var contourTab = MobileButtons.Create("Контур");
         var outputTab = MobileButtons.Create("Вывод");
-        output = new ScrollView { Content = listing, IsVisible = false };
+        outputChoice = new Picker { Title = "Результат", ItemsSource = new[] { "Исходный профиль", "Профиль с припуском", "Траектория инструмента" }, SelectedIndex = 0, TextColor = Colors.Black };
+        localAllowanceSettings = MobileButtons.Create("Припуск блока");
+        outputChoice.SelectedIndexChanged += (_, _) =>
+        {
+            jointChoices.Clear();
+            allowanceSelections.Clear();
+            int result = outputChoice.SelectedIndex;
+            if (result != 0) RefreshAllowanceOutput(result == 2);
+            else listing.Text = originalText;
+            drawing.PreviewParts = result == 0 ? [] : allowanceParts ?? [];
+            graph.Invalidate();
+        };
+        localAllowanceSettings.Clicked += async (_, _) => await EditLocalAllowance();
+        endMarker = MobileButtons.Create("End");
+        endMarker.Clicked += async (_, _) => await OpenEndSettings();
+        var outputPanel = new VerticalStackLayout { Spacing = 8, Children = { outputChoice, jointChoices, listing } };
+        output = new ScrollView { Content = outputPanel, IsVisible = false };
         void ShowTab(bool showOutput)
         {
             graph.IsVisible = !showOutput;
@@ -70,7 +88,7 @@ internal sealed class Viewer : ContentPage
         layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = blocks }, 0, 1);
         layout.Add(graph, 0, 2);
         layout.Add(output, 0, 2);
-        layout.Add(status, 0, 3);
+        layout.Add(new HorizontalStackLayout { Spacing = 6, Children = { status, localAllowanceSettings } }, 0, 3);
         layout.Add(add, 0, 4);
         BuildDrawer();
         var root = new Grid();
@@ -78,6 +96,96 @@ internal sealed class Viewer : ContentPage
         root.Add(drawer);
         ShowTab(false);
         Content = root;
+    }
+
+    private void Navigate(object? sender, Android.Views.View.TouchEventArgs args)
+    {
+        if (args.Event is not { } e || sender is not Android.Views.View view) return;
+        args.Handled = true;
+        var action = e.ActionMasked;
+        if (action is Android.Views.MotionEventActions.Up or Android.Views.MotionEventActions.Cancel)
+        {
+            drawing.Viewport.EndGesture();
+            return;
+        }
+        int skip = action == Android.Views.MotionEventActions.PointerUp ? e.ActionIndex : -1;
+        int count = e.PointerCount - (skip >= 0 ? 1 : 0);
+        if (count is < 1 or > 2) { drawing.Viewport.EndGesture(); return; }
+        int first = skip == 0 ? 1 : 0;
+        double x = e.GetX(first), y = e.GetY(first), span = 0;
+        if (count == 2)
+        {
+            int second = skip is 0 or 1 ? 2 : 1;
+            double dx = e.GetX(second) - x, dy = e.GetY(second) - y;
+            span = double.Hypot(dx, dy);
+            x += dx / 2;
+            y += dy / 2;
+        }
+        double density = view.Resources!.DisplayMetrics!.Density;
+        x = (x - view.Width / 2.0) / density;
+        y = (y - view.Height / 2.0) / density;
+        if (drawing.Viewport.Track(count, x, y, span, action == Android.Views.MotionEventActions.Move))
+            graph.Invalidate();
+    }
+
+    private string originalText = "";
+    private string allowanceText = "";
+
+    private async Task OpenEndSettings()
+    {
+        await Navigation.PushModalAsync(new MachiningSettingsPage(document.End, settings =>
+        {
+            var candidate = new ContourDocument { Version = document.Version, Blocks = document.Blocks, Pending = document.Pending, End = settings };
+            Install(candidate, filename.Text, selectedBlock);
+            modified = true;
+        }));
+    }
+
+    private async Task EditLocalAllowance()
+    {
+        int index = selectedBlock;
+        if ((uint)index >= (uint)document.Blocks.Count) return;
+        var old = document.Blocks[index].Allowance;
+        using var contour = ProjectReplay.Build(document);
+        await Navigation.PushModalAsync(new MachiningSettingsPage(index, old, document.End.Diameter, value =>
+        {
+            var candidate = new ContourDocument { Version = document.Version, Pending = document.Pending, End = document.End,
+                Blocks = document.Blocks.Select((block, i) => new ProjectBlock { Input = block.Input, EndChoice = block.EndChoice,
+                    CenterChoice = block.CenterChoice, Allowance = i == index ? value : block.Allowance }).ToList() };
+            Install(candidate, filename.Text, index);
+            modified = true;
+            if (outputChoice.SelectedIndex != 0) RefreshAllowanceOutput(outputChoice.SelectedIndex == 2);
+        }));
+    }
+
+    private void RefreshAllowanceOutput(bool tool)
+    {
+        jointChoices.Clear();
+        try
+        {
+            using var contour = ProjectReplay.Build(document);
+            (allowanceParts, allowanceText) = document.End.Calculate(contour, document.Blocks, tool, allowanceSelections.Values);
+            listing.Text = allowanceText;
+        }
+        catch (AllowanceChoiceException choice)
+        {
+            allowanceParts = null;
+            listing.Text = choice.Message;
+            for (int i = 0; i < choice.Points.Length; i++)
+            {
+                int index = i;
+                var button = MobileButtons.Create(AllowanceSelections.Label(i, choice.Points[i]));
+                button.Clicked += (_, _) => { allowanceSelections.Select(choice.Boundary, index); RefreshAllowanceOutput(tool); };
+                jointChoices.Add(button);
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            allowanceParts = null;
+            listing.Text = ex.Message;
+        }
+        drawing.PreviewParts = allowanceParts ?? [];
+        graph.Invalidate();
     }
 
     private void BuildDrawer()
@@ -97,7 +205,7 @@ internal sealed class Viewer : ContentPage
         Command("Новый контур", async () =>
         {
             if (!await CanReplace()) return;
-            Install(EmptyProject(), "Новый контур");
+            Install(new ContourDocument { Version = 1, Blocks = [], End = document.End }, "Новый контур");
             currentFile = null;
             modified = false;
         });
@@ -117,8 +225,8 @@ internal sealed class Viewer : ContentPage
                 "Под правую", "Под левую");
             if (answer is "Под левую" or "Под правую") Preferences.Default.Set("left-handed", answer == "Под левую");
         });
-        Command("О приложении", () => DisplayAlertAsync("Контуры " + AppInfo.Current.VersionString,
-            "Построение токарных контуров X/Z. Проекты .contour открываются в Windows и Android.", "Закрыть"));
+        Command("Справка", () => Navigation.PushModalAsync(new HelpPage()));
+        Command("О приложении", () => Navigation.PushModalAsync(new AboutPage()));
 
         void Command(string title, Func<Task> action)
         {
@@ -198,10 +306,12 @@ internal sealed class Viewer : ContentPage
 
     private void Install(ContourDocument candidate, string? title, int selected = -1)
     {
+        var previousResult = outputChoice.SelectedIndex;
         using var contour = ProjectReplay.Build(candidate);
         var parts = contour.Profile();
         var lines = Enumerable.Range(0, contour.OutputCountScaled(2)).Select(i => contour.OutputLineScaled(i, 2));
         var text = string.Join(Environment.NewLine, lines);
+        allowanceParts = null; allowanceText = ""; drawing.PreviewParts = [];
         var buttons = new List<Button>();
         for (int i = 0; i < contour.Size; i++)
         {
@@ -236,16 +346,24 @@ internal sealed class Viewer : ContentPage
             };
             buttons.Add(button);
         }
+        localAllowanceSettings.IsVisible = false;
         blocks.Clear();
         foreach (var button in buttons) blocks.Add(button);
+        blocks.Add(endMarker);
+        endMarker.IsVisible = true;
         drawing.FullCircles = parts.Where(p => p.Kind == (int)CcKind.Arc && contour.Block(p.Source).Arc.B2.Value >= 360).Select(p => p.Source).ToHashSet();
         drawing.Parts = parts;
         drawing.Selected = selected;
         if (selected >= 0 && selected < buttons.Count) Select(selected, buttons, candidate);
         else { drawing.Selected = -1; status.Text = candidate.Blocks.Count == 0 ? "Контур пуст" : "Выберите блок"; }
-        drawing.Zoom = 1;
+        drawing.Viewport = new();
         listing.Text = text;
+        originalText = text;
         document = candidate;
+        selectedBlock = selected;
+        outputChoice.SelectedIndex = previousResult;
+        if (previousResult != 0) RefreshAllowanceOutput(previousResult == 2);
+        endMarker.Text = document.End == EndSettings.Default ? "End" : "End *";
         filename.Text = title;
         graph.Invalidate();
     }
@@ -255,6 +373,8 @@ internal sealed class Viewer : ContentPage
         if ((uint)index >= (uint)buttons.Count) return;
         for (int i = 0; i < buttons.Count; i++) buttons[i].BorderWidth = i == index ? 3 : 1;
         drawing.Selected = index;
+        selectedBlock = index;
+        localAllowanceSettings.IsVisible = true;
         using var contour = ProjectReplay.Build(candidate);
         status.Text = $"Блок {index + 1}: {StatusWord((CcStatus)contour.Status(index))}";
         graph.Invalidate();

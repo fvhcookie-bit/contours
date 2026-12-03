@@ -1,10 +1,16 @@
 // C ABI для контура геометрического ядра (D-026).
 #include "contour_c.h"
 
+#include "allowance.h"
+#include "tool_path.h"
 #include "contour.h"
 #include "output.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -89,6 +95,13 @@ CCPoint emptyPoint() {
     return CCPoint{0.0, 0.0};
 }
 
+CCProfilePart toProfilePart(const contour::ProfilePart &p) {
+    return {{p.start.x, p.start.z},         {p.end.x, p.end.z},
+            {p.arc.i.value, p.arc.k.value}, p.radius,
+            static_cast<int>(p.kind),       static_cast<int>(p.arc.direction),
+            static_cast<int>(p.source)};
+}
+
 }  // namespace
 
 ContourC *contour_create(void) {
@@ -162,18 +175,127 @@ int contour_profile(ContourC *handle, CCProfilePart *parts, int capacity) {
         return count;
     if (capacity < count)
         return -1;
-    std::vector<CCProfilePart> converted;
-    for (const auto &p : *profile)
-        converted.push_back({{p.start.x, p.start.z},
-                             {p.end.x, p.end.z},
-                             {p.arc.i.value, p.arc.k.value},
-                             p.radius,
-                             static_cast<int>(p.kind),
-                             static_cast<int>(p.arc.direction),
-                             static_cast<int>(p.source)});
-    if (count > 0)
-        std::memcpy(parts, converted.data(), converted.size() * sizeof(CCProfilePart));
+    std::transform(profile->begin(), profile->end(), parts, toProfilePart);
     return count;
+}
+
+int contour_allowance_result(ContourC *handle, const CCAllowance *allowances, int count,
+                             int scale_x, CCProfilePart *parts, int capacity, char *text,
+                             int text_capacity, int *part_count, int *text_bytes,
+                             int *failed_source) {
+    CCAllowanceIntersectionChoice choice{};
+    const int status = contour_allowance_result_with_choices(
+        handle, allowances, count, nullptr, 0, scale_x, parts, capacity, text, text_capacity,
+        part_count, text_bytes, failed_source, &choice);
+    return status == CC_RESULT_CHOICE ? CC_RESULT_GEOMETRY : status;
+}
+
+int contour_allowance_result_with_choices(ContourC *handle, const CCAllowance *allowances,
+                                          int count, const int *choices, int choice_count,
+                                          int scale_x, CCProfilePart *parts, int capacity,
+                                          char *text, int text_capacity, int *part_count,
+                                          int *text_bytes, int *failed_source,
+                                          CCAllowanceIntersectionChoice *choice) {
+    return contour_machining_result(handle, allowances, count, choices, choice_count, 0, 1, 3, scale_x, parts, capacity, text, text_capacity, part_count, text_bytes, failed_source, choice);
+}
+
+int contour_machining_result(ContourC *handle, const CCAllowance *allowances,
+                                          int count, const int *choices, int choice_count, double tool_radius, int tool_left, int tool_tip,
+                                          int scale_x, CCProfilePart *parts, int capacity,
+                                          char *text, int text_capacity, int *part_count,
+                                          int *text_bytes, int *failed_source,
+                                          CCAllowanceIntersectionChoice *choice) {
+    if (!part_count || !text_bytes || !failed_source || !choice)
+        return CC_RESULT_INVALID;
+    *part_count = 0;
+    *text_bytes = 0;
+    *failed_source = -1;
+    *choice = {-1, {}, {}};
+    if (!handle || count < 0 || (!allowances && count != 0) || count != contour_size(handle) ||
+        choice_count < 0 || (!choices && choice_count != 0) || capacity < 0 || text_capacity < 0 ||
+        (scale_x != 1 && scale_x != 2))
+        return CC_RESULT_INVALID;
+
+    std::vector<contour::Allowance> by_source;
+    by_source.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const auto &a = *std::next(allowances, i);
+        if ((a.mode < CC_ALLOWANCE_AXES || a.mode > CC_ALLOWANCE_STOCK_RIGHT) ||
+            !std::isfinite(a.x) || !std::isfinite(a.z) ||
+            (a.mode == CC_ALLOWANCE_NORMAL && a.z != 0) ||
+            (a.mode >= CC_ALLOWANCE_STOCK_LEFT && (a.x < 0 || a.z < 0))) {
+            *failed_source = i;
+            return CC_RESULT_INVALID;
+        }
+        if (contour_status(handle, i) != CC_STATUS_SOLVED) {
+            *failed_source = i;
+            return CC_RESULT_UNSOLVED;
+        }
+        by_source.push_back({static_cast<contour::AllowanceMode>(a.mode), a.x, a.z});
+    }
+    const auto profile = contour::buildProfile(handle->contour);
+    if (!profile)
+        return CC_RESULT_GEOMETRY;
+    const auto geometry_count =
+        profile->size() -
+        (!profile->empty() && profile->front().kind == contour::ElementKind::Point ? 1 : 0);
+    if (static_cast<std::size_t>(choice_count) > geometry_count + 1)
+        return CC_RESULT_INVALID;
+    std::vector<int> selections;
+    if (choice_count != 0) {
+        const auto *end = std::next(choices, choice_count);
+        if (std::any_of(choices, end, [](int v) { return v < -1 || v > 1; }))
+            return CC_RESULT_INVALID;
+        selections.assign(choices, end);
+    }
+    std::size_t failed = 0;
+    std::vector<contour::ProfilePart> result;
+    contour::AllowanceChoice pending{};
+    if (!contour::offsetProfile(*profile, by_source, result, failed, selections, pending)) {
+        if (failed < by_source.size())
+            *failed_source = static_cast<int>(failed);
+        if (!pending.points.empty()) {
+            if (pending.points.size() != 2 ||
+                pending.boundary > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+                return CC_RESULT_ERROR;
+            const auto first = pending.points.front();
+            const auto second = pending.points.back();
+            *choice = {
+                static_cast<int>(pending.boundary), {first.x, first.z}, {second.x, second.z}};
+            return CC_RESULT_CHOICE;
+        }
+        return CC_RESULT_GEOMETRY;
+    }
+    if (!std::isfinite(tool_radius) || tool_radius < 0 || (tool_left != 0 && tool_left != 1) || tool_tip < 1 || tool_tip > 8)
+        return CC_RESULT_INVALID;
+    if (tool_radius > 0) {
+        std::vector<contour::ProfilePart> trajectory;
+        if (!contour::toolPath(result, tool_radius, tool_left != 0, tool_tip, trajectory, failed)) {
+            if (failed < by_source.size()) *failed_source = static_cast<int>(failed);
+            return CC_RESULT_TOOL;
+        }
+        result.swap(trajectory);
+    }
+    std::string listing;
+    for (const auto &line : contour::formatProfile(result, scale_x)) {
+        if (!listing.empty())
+            listing += '\n';
+        listing += line;
+    }
+    const auto max_int = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    if (result.size() > max_int || listing.size() >= max_int)
+        return CC_RESULT_ERROR;
+    *part_count = static_cast<int>(result.size());
+    *text_bytes = static_cast<int>(listing.size()) + 1;
+    if (!parts && !text)
+        return CC_RESULT_OK;
+    if ((!parts && !result.empty()) || !text || capacity < *part_count ||
+        text_capacity < *text_bytes)
+        return CC_RESULT_BUFFER;
+    if (!result.empty())
+        std::transform(result.begin(), result.end(), parts, toProfilePart);
+    std::memcpy(text, listing.c_str(), listing.size() + 1);
+    return CC_RESULT_OK;
 }
 
 int contour_size(ContourC *handle) {
@@ -315,6 +437,11 @@ int contour_output_line_scaled(ContourC *handle, int index, int scale_x, char *b
     }
     std::memcpy(buffer, line.c_str(), line.size() + 1);
     return required;
+}
+
+int contour_set_end(ContourC *handle, int kind, double size, int direction) {
+    return handle && kind >= 0 && kind <= 2 &&
+           handle->contour.setEnd({static_cast<contour::TransitionKind>(kind), size, direction});
 }
 
 void contour_clear(ContourC *handle) {

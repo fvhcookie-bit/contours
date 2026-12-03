@@ -12,6 +12,7 @@ internal sealed class BlockEditor : ContentPage
     private CcBlock input;
     private int index;
     private Entry? focused;
+    private Entry? clearedField;
     private bool busy;
     private int axis; // 0: general line, 1: along Z, 2: along X.
     private readonly List<Button> types = [];
@@ -163,6 +164,7 @@ internal sealed class BlockEditor : ContentPage
         {
             native.ShowSoftInputOnFocus = false;
             native.RequestFocus();
+            native.SetSelection(native.Text?.Length ?? 0);
         }
     }
 
@@ -172,18 +174,18 @@ internal sealed class BlockEditor : ContentPage
         double value = name == "X" ? field.Value * 2 : field.Value;
         string shown = field.State == 3 ? (value < 0 ? "--" : "++") + Math.Abs(value).ToString("R", CultureInfo.InvariantCulture)
                                        : value.ToString("R", CultureInfo.InvariantCulture);
-        var entry = new Entry { Text = field.State == 0 ? "" : shown, Keyboard = Keyboard.Default, TextColor = Colors.Black, FontSize = 18, HeightRequest = 50 };
+        var entry = new PadEntry { Text = field.State == 0 ? "" : shown, Keyboard = Keyboard.Default, TextColor = Colors.Black, FontSize = 18, HeightRequest = 50 };
         if (name == "Переход, мм") entry.Placeholder = "Пусто — выключено";
-        entry.HandlerChanged += (_, _) =>
+        entry.Completed += (_, _) => AdvanceField();
+        entry.Focused += (_, _) =>
         {
-            if (entry.Handler?.PlatformView is Android.Widget.EditText native)
+            focused = entry;
+            if (clearedField != null && clearedField != entry)
             {
-                native.ShowSoftInputOnFocus = false;
-                native.SetRawInputType(Android.Text.InputTypes.Null);
+                clearedField = null;
+                RefreshComputed();
             }
         };
-        entry.Completed += (_, _) => AdvanceField();
-        entry.Focused += (_, _) => focused = entry;
         orderedFields.Add(entry);
         entry.TextChanged += (_, e) =>
         {
@@ -225,9 +227,15 @@ internal sealed class BlockEditor : ContentPage
             entry.Text = result; entry.CursorPosition = result.Length; error.Text = ""; RefreshComputed(); return;
         }
         if (entry.IsReadOnly) return;
-        var edit = PadInput.Edit(text, entry.CursorPosition, entry.SelectionLength, key);
+        var native = entry.Handler?.PlatformView as Android.Widget.EditText;
+        int anchor = native?.SelectionStart ?? entry.CursorPosition;
+        int end = native?.SelectionEnd ?? (entry.CursorPosition + entry.SelectionLength);
+        if (anchor < 0 || end < 0) anchor = end = text.Length;
+        var edit = PadInput.Edit(text, Math.Min(anchor, end), Math.Abs(end - anchor), key);
+        clearedField = edit.Text.Length == 0 ? entry : null;
         entry.Text = edit.Text;
-        entry.CursorPosition = edit.Cursor;
+        if (native != null) native.SetSelection(edit.Cursor);
+        else entry.CursorPosition = edit.Cursor;
     }
 
     private void AdvanceField()
@@ -295,7 +303,7 @@ internal sealed class BlockEditor : ContentPage
             CcField value = name switch { "X" => solved?.X ?? default, "Z" => solved?.Z ?? default,
                 "Длина" => solved?.Line.Length ?? default, "a1" => solved?.Line.A1 ?? default,
                 _ => solved?.Line.A2 ?? default };
-            bool calculated = string.IsNullOrWhiteSpace(entry.Text) && value.State != 0;
+            bool calculated = entry != clearedField && string.IsNullOrWhiteSpace(entry.Text) && value.State != 0;
             entry.Placeholder = calculated ? (name == "X" ? 2 * value.Value : value.Value).ToString("0.#####", CultureInfo.InvariantCulture) : "";
             entry.PlaceholderColor = Color.FromArgb("#595959");
             bool otherAngleGiven = name is "a1" or "a2" && string.IsNullOrEmpty(entry.Text) &&

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ContoursApp;
 
@@ -18,6 +19,17 @@ public partial class MainWindow : Window
     private int? pendingAlternativeIndex;
     private int pendingAlternativeWhich0;
     private bool pendingAppendAfterChoice;
+    private readonly AllowanceSelections allowanceSelections = new();
+    private CcProfilePart[]? allowancePreview;
+    private EndSettings endSettings = EndSettings.Default;
+    private readonly Dictionary<int, BlockAllowance> blockAllowances = new();
+
+    private void ResetAllowancePreview()
+    {
+        allowancePreview = null;
+        if (OutputModeBox == null) return;
+        OutputModeBox.SelectedIndex = 0;
+    }
 
     // Все поля ввода по именам: Collapsed-панели не входят в визуальное дерево,
     // поэтому обход FindVisualChildren их не видит — работаем через FindName.
@@ -63,6 +75,108 @@ public partial class MainWindow : Window
         savedState = Snapshot().Encode();
         UpdateProjectTitle();
         Closing += (_,e) => { if (!MayLeaveProject()) e.Cancel = true; };
+    }
+
+    private void AllowanceInput_Changed(object sender, RoutedEventArgs e)
+    {
+        allowanceSelections.Clear();
+        RefreshAllowancePreview();
+    }
+
+    private void EditEnd_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new EndWindow(endSettings, updated =>
+        {
+            SafeContour? candidate = null;
+            try
+            {
+                var document = Snapshot();
+                candidate = ProjectReplay.Build(document, null, AppendMessage);
+                candidate.SetEnd(updated);
+                var old = contour;
+                contour = candidate;
+                candidate = null;
+                old.Dispose();
+                endSettings = updated;
+                allowanceSelections.Clear();
+                RefreshLists();
+            }
+            finally { candidate?.Dispose(); }
+        }) { Owner = this };
+        dialog.ShowDialog();
+    }
+
+    private void EditLocalAllowance_Click(object sender, RoutedEventArgs e)
+    {
+        int index = BlocksList.SelectedIndex;
+        if (index < 0 || index >= contour.Size) { ResultText.Text = "Выберите блок контура."; return; }
+        var initial = blockAllowances.GetValueOrDefault(index);
+        var dialog = new LocalAllowanceWindow(initial) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        var updated = dialog.Value;
+        if (updated != null)
+        {
+            try { updated.Validate(); }
+            catch (System.IO.InvalidDataException ex) { Report(ex.Message); return; }
+        }
+        if (updated == null) blockAllowances.Remove(index);
+        else blockAllowances[index] = updated;
+        allowanceSelections.Clear();
+        RefreshLists();
+    }
+
+    private void AllowanceUnitsChanged(object sender, RoutedEventArgs e)
+    {
+        if (contour == null) return;
+        RefreshAllowancePreview();
+    }
+
+    private static bool TryNumber(TextBox box, out double value)
+    {
+        value = 0;
+        return string.IsNullOrWhiteSpace(box.Text) || NumericExpression.TryRead(box.Text, out value);
+    }
+
+    private void RefreshAllowancePreview()
+    {
+        if (contour == null) return;
+        AllowanceChoices.Children.Clear();
+        if (OutputModeBox == null || OutputModeBox.SelectedIndex == 0)
+        {
+            allowancePreview = null;
+            OutputTextBox.Text = string.Join(Environment.NewLine,
+                Enumerable.Range(0, contour.OutputCountScaled(2)).Select(i => contour.OutputLineScaled(i, 2)));
+            Plot?.UpdateContour(contour);
+            return;
+        }
+        try
+        {
+            var document = Snapshot();
+            var result = endSettings.Calculate(contour, document.Blocks, OutputModeBox.SelectedIndex == 2, allowanceSelections.Values);
+            allowancePreview = result.Parts;
+            OutputTextBox.Text = result.Text;
+            Plot.UpdateContour(contour.Profile(), contour, allowancePreview);
+        }
+        catch (AllowanceChoiceException choice)
+        {
+            allowancePreview = null;
+            Plot.UpdateContour(contour);
+            OutputTextBox.Text = choice.Message;
+            for (int i = 0; i < choice.Points.Length; i++)
+            {
+                int index = i;
+                var button = new Button { Content = AllowanceSelections.Label(i, choice.Points[i]), Padding = new Thickness(8, 4, 8, 4) };
+                button.Click += (_, _) => { allowanceSelections.Select(choice.Boundary, index); RefreshAllowancePreview(); };
+                AllowanceChoices.Children.Add(button);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+        {
+            allowancePreview = null;
+            OutputTextBox.Text = ex.Message;
+            ResultText.Text = ex.Message;
+            Plot?.UpdateContour(contour);
+        }
     }
 
     // Живой предпросмотр (D-029): пересчёт пустых полей при любом изменении ввода.
@@ -354,7 +468,23 @@ public partial class MainWindow : Window
             return;
         }
         if (!BuildBlockFromInputs(out CcBlock block)) return;
+        var beforeAppend = Snapshot();
         int result = contour.Append(ref block);
+        if (result == (int)CcAppendResult.Ok)
+        {
+            try { contour.SetEnd(endSettings); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+            {
+                var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+                contour.Dispose(); contour = restored;
+                ResultText.Text = "Блок не принят: " + ex.Message; return;
+            }
+        }
+        else if (result == (int)CcAppendResult.Ambiguous)
+        {
+            var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+            contour.Dispose(); contour = restored;
+        }
         if (result == (int)CcAppendResult.Ambiguous) pendingInput = block;
         else if (result == (int)CcAppendResult.Ok) pendingInput = null;
         if (result == (int)CcAppendResult.Ok)
@@ -516,7 +646,23 @@ public partial class MainWindow : Window
 
     private void AppendRetriedBlock(ref CcBlock block)
     {
+        var beforeAppend = Snapshot();
         int result = contour.Append(ref block);
+        if (result == (int)CcAppendResult.Ok)
+        {
+            try { contour.SetEnd(endSettings); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+            {
+                var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+                contour.Dispose(); contour = restored;
+                ResultText.Text += " Новый блок не добавлен: " + ex.Message; return;
+            }
+        }
+        else if (result == (int)CcAppendResult.Ambiguous)
+        {
+            var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+            contour.Dispose(); contour = restored;
+        }
         if (result == (int)CcAppendResult.Ambiguous) pendingInput = block;
         else if (result == (int)CcAppendResult.Ok) pendingInput = null;
         if (result == (int)CcAppendResult.Ambiguous)
@@ -939,7 +1085,8 @@ public partial class MainWindow : Window
 
     private void EditBlock_Click(object sender, RoutedEventArgs e)
     {
-        if (BlocksList.SelectedItem == null) { ResultText.Text = "Выберите блок в списке слева (или двойной клик по строке)."; return; }
+        if (BlocksList.SelectedIndex == contour.Size) { EditEnd_Click(this, e); return; }
+        if (BlocksList.SelectedIndex < 0 || BlocksList.SelectedIndex >= contour.Size) { ResultText.Text = "Выберите блок в списке слева (или двойной клик по строке)."; return; }
         StartEdit(BlocksList.SelectedIndex);
     }
 
@@ -950,13 +1097,15 @@ public partial class MainWindow : Window
         e.Handled = true;
         BlocksList.SelectedItem = row.Content;
         if (Keyboard.FocusedElement is not TextBox) BlocksList.Focus();
-        if (e.ClickCount == 2) StartEdit(BlocksList.SelectedIndex);
+        if (e.ClickCount == 2 && BlocksList.SelectedIndex == contour.Size) EditEnd_Click(this, new RoutedEventArgs());
+        else if (e.ClickCount == 2 && BlocksList.SelectedIndex >= 0 && BlocksList.SelectedIndex < contour.Size) StartEdit(BlocksList.SelectedIndex);
     }
 
     private (int Kind, string Size, int Approach) transitionDraft;
 
     private void StartEdit(int index)
     {
+        if (index < 0 || index >= contour.Size) return;
         if (editingIndex == null)
             transitionDraft = (TransitionKindBox.SelectedIndex, TransitionSizeBox.Text, ApproachBox.SelectedIndex);
         editingIndex = index;
@@ -975,6 +1124,7 @@ public partial class MainWindow : Window
     {
         if (editingIndex == null) return;
         int index = editingIndex.Value;
+        var savedAllowances = blockAllowances.ToArray();
         if (!BuildBlockFromInputs(out CcBlock edited)) return;
         SafeContour temp = new SafeContour();
         int k = 0;
@@ -1000,8 +1150,13 @@ public partial class MainWindow : Window
             ResultText.Text = "Правка не применена (цепочка без изменений): при пересчёте блок №" + (k + 1) + " не добавился. " + AppendMessage((CcAppendResult)result);
             return;
         }
+        try { temp.SetEnd(endSettings); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+        { temp.Dispose(); ResultText.Text = "Правка не применена: " + ex.Message; return; }
         contour.Dispose();
         contour = temp;
+        blockAllowances.Clear();
+        foreach (var pair in savedAllowances) blockAllowances[pair.Key] = pair.Value;
         pendingInput = null;
         ExitEditMode();
         HideAlternativePanel();
@@ -1112,7 +1267,7 @@ public partial class MainWindow : Window
     }
 
     private void SelectPlotBlock(object sender, SelectionChangedEventArgs e) =>
-        Plot?.SelectBlock(BlocksList.SelectedIndex);
+        Plot?.SelectBlock(BlocksList.SelectedIndex < contour.Size ? BlocksList.SelectedIndex : -1);
 
     private void ZoomPlot(object sender, RoutedEventArgs e) =>
         Plot.ChangeZoom(double.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture));
@@ -1138,20 +1293,24 @@ public partial class MainWindow : Window
                 (b.Line.A2.State != 0 ? $"a2 {Format(b.Line.A2)}°" : $"a1 {Format(b.Line.A1)}°");
             if (b.Kind == 2) details += $"\nR {Format(b.Radius)} · " + (b.Arc.Direction == 0 ? "против часовой" : "по часовой");
             if (b.Transition != 0) details += $"\n{(b.Transition == 1 ? "Фаска" : "Радиус")} {b.TransitionSize:G}";
+            if (blockAllowances.TryGetValue(i, out var allowance)) details += $"\nЛокальный припуск: X {allowance.X:G} Z {allowance.Z:G}";
             BlocksList.Items.Add(new { Icon = icon, Details = details,
                 Stripe = status == CcStatus.Underdetermined ? "SteelBlue" : "Transparent",
                 DetailVisibility = railExpanded ? Visibility.Visible : Visibility.Collapsed });
         }
-        if (selected >= 0 && selected < contour.Size) BlocksList.SelectedIndex = selected;
+        BlocksList.Items.Add(new { Icon = "End", Details = "Окончание контура", Stripe = "Transparent", DetailVisibility = railExpanded ? Visibility.Visible : Visibility.Collapsed });
+        if (selected >= 0 && selected <= contour.Size) BlocksList.SelectedIndex = selected;
     }
 
     private void RefreshLists()
     {
+        allowanceSelections.Clear();
         RefreshRail();
-        Plot.UpdateContour(contour);
+        if (OutputModeBox?.SelectedIndex > 0) RefreshAllowancePreview();
+        else Plot.UpdateContour(contour);
         List<string> lines = new();
         for (int i = 0; i < contour.OutputCountScaled(2); i++) lines.Add(contour.OutputLineScaled(i, 2));
-        OutputTextBox.Text = string.Join(Environment.NewLine, lines);
+        if (OutputModeBox?.SelectedIndex == 0) OutputTextBox.Text = string.Join(Environment.NewLine, lines);
         UpdateProjectTitle();
     }
 
@@ -1163,11 +1322,12 @@ public partial class MainWindow : Window
         ExitEditMode();
         chosenVariantByIndex.Clear();
         chosenArcCenterByIndex.Clear();
+        ResetAllowancePreview();
         HideAlternativePanel();
         TransitionSizeBox.Clear();
         TransitionKindBox.SelectedIndex = 0;
         ApproachBox.SelectedIndex = 0;
-        contour.Clear(); RefreshLists(); RefreshKindComboBox();
+        contour.Clear(); endSettings = EndSettings.Default; contour.SetEnd(endSettings); blockAllowances.Clear(); RefreshLists(); RefreshKindComboBox();
         ClearInputFields();
         savedState = Snapshot().Encode(); UpdateProjectTitle();
         ResultText.Text = "Контур очищен.";  // поля ввода тоже очищаются (находка приёмки 2026-11-20)

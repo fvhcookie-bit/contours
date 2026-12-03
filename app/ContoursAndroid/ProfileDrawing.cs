@@ -5,9 +5,10 @@ namespace ContoursApp;
 internal sealed class ProfileDrawing : IDrawable
 {
     public CcProfilePart[] Parts { get; set; } = [];
+    public CcProfilePart[] PreviewParts { get; set; } = [];
     public HashSet<int> FullCircles { get; set; } = [];
     public int Selected { get; set; } = -1;
-    public float Zoom { get; set; } = 1;
+    public ProfileViewport Viewport { get; set; } = new();
 
     // The horizontal coordinate is Z. Positive X points up on the drawing.
     private static double Angle(CcPoint p, CcPoint center) => Math.Atan2(p.X - center.X, p.Z - center.Z);
@@ -26,7 +27,7 @@ internal sealed class ProfileDrawing : IDrawable
     {
         canvas.FillColor = Colors.White;
         canvas.FillRectangle(area);
-        if (Parts.Length == 0 || area.Width <= 32 || area.Height <= 32) return;
+        if (Parts.Length == 0 && PreviewParts.Length == 0 || area.Width <= 32 || area.Height <= 32) return;
         double left = double.PositiveInfinity, right = double.NegativeInfinity;
         double bottom = double.PositiveInfinity, top = double.NegativeInfinity;
         void Include(double z, double x)
@@ -34,7 +35,7 @@ internal sealed class ProfileDrawing : IDrawable
             left = Math.Min(left, z); right = Math.Max(right, z);
             bottom = Math.Min(bottom, x); top = Math.Max(top, x);
         }
-        foreach (var part in Parts)
+        foreach (var part in Parts.Concat(PreviewParts))
         {
             if (part.Kind != 0) Include(part.Start.Z, part.Start.X);
             Include(part.End.Z, part.End.X);
@@ -47,10 +48,10 @@ internal sealed class ProfileDrawing : IDrawable
                     Include(part.Center.Z + part.Radius * Math.Cos(a), part.Center.X + part.Radius * Math.Sin(a));
             }
         }
-        double scale = Zoom * Math.Min((area.Width - 32) / Math.Max(1, right - left),
+        double scale = Viewport.Zoom * Math.Min((area.Width - 32) / Math.Max(1, right - left),
                                         (area.Height - 32) / Math.Max(1, top - bottom));
-        float U(double z) => (float)(area.Center.X + (z - (left / 2 + right / 2)) * scale);
-        float V(double x) => (float)(area.Center.Y - (x - (bottom / 2 + top / 2)) * scale);
+        float U(double z) => (float)(area.Center.X + Viewport.X + (z - (left / 2 + right / 2)) * scale);
+        float V(double x) => (float)(area.Center.Y + Viewport.Y - (x - (bottom / 2 + top / 2)) * scale);
         double step = Math.Pow(10, Math.Floor(Math.Log10(48 / scale)));
         if (step * scale < 24) step *= 5;
         double spacing = step * scale;
@@ -68,8 +69,12 @@ internal sealed class ProfileDrawing : IDrawable
         if (V(0) >= area.Top && V(0) <= area.Bottom) canvas.DrawLine(area.Left, V(0), area.Right, V(0));
         if (U(0) >= area.Left && U(0) <= area.Right) canvas.DrawLine(U(0), area.Top, U(0), area.Bottom);
         foreach (var part in Parts)
+            DrawPart(part, part.Source == Selected ? Colors.DarkOrange : Colors.Black);
+        foreach (var part in PreviewParts)
+            DrawPart(part, Color.FromArgb("#1976D2"));
+
+        void DrawPart(CcProfilePart part, Color color)
         {
-            var color = part.Source == Selected ? Colors.DarkOrange : Colors.Black;
             canvas.StrokeColor = canvas.FillColor = color;
             canvas.StrokeSize = 2;
             float u = U(part.Start.Z), v = V(part.Start.X);
