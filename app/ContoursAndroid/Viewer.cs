@@ -12,8 +12,8 @@ internal sealed class Viewer : ContentPage
     private readonly HorizontalStackLayout blocks = new();
     private readonly Label listing = new() { FontFamily = "monospace", TextColor = Colors.Black };
     private readonly ScrollView output;
+    private readonly Label previewNote = new() { TextColor = Color.FromArgb("#1976D2"), IsVisible = false };
     private readonly Picker outputChoice;
-    private readonly Button localAllowanceSettings;
     private readonly Button endMarker;
     private readonly AllowanceSelections allowanceSelections = new();
     private readonly VerticalStackLayout jointChoices = new();
@@ -50,18 +50,16 @@ internal sealed class Viewer : ContentPage
         var contourTab = MobileButtons.Create("Контур");
         var outputTab = MobileButtons.Create("Вывод");
         outputChoice = new Picker { Title = "Результат", ItemsSource = new[] { "Исходный профиль", "Профиль с припуском", "Траектория инструмента" }, SelectedIndex = 0, TextColor = Colors.Black };
-        localAllowanceSettings = MobileButtons.Create("Припуск блока");
         outputChoice.SelectedIndexChanged += (_, _) =>
         {
             jointChoices.Clear();
             allowanceSelections.Clear();
             int result = outputChoice.SelectedIndex;
             if (result != 0) RefreshAllowanceOutput(result == 2);
-            else listing.Text = originalText;
+            else { listing.Text = originalText; previewNote.IsVisible = false; }
             drawing.PreviewParts = result == 0 ? [] : allowanceParts ?? [];
             graph.Invalidate();
         };
-        localAllowanceSettings.Clicked += async (_, _) => await EditLocalAllowance();
         endMarker = MobileButtons.Create("End");
         endMarker.Clicked += async (_, _) => await OpenEndSettings();
         var outputPanel = new VerticalStackLayout { Spacing = 8, Children = { outputChoice, jointChoices, listing } };
@@ -88,7 +86,7 @@ internal sealed class Viewer : ContentPage
         layout.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = blocks }, 0, 1);
         layout.Add(graph, 0, 2);
         layout.Add(output, 0, 2);
-        layout.Add(new HorizontalStackLayout { Spacing = 6, Children = { status, localAllowanceSettings } }, 0, 3);
+        layout.Add(new VerticalStackLayout { Children = { status, previewNote } }, 0, 3);
         layout.Add(add, 0, 4);
         BuildDrawer();
         var root = new Grid();
@@ -136,25 +134,13 @@ internal sealed class Viewer : ContentPage
         await Navigation.PushModalAsync(new MachiningSettingsPage(document.End, settings =>
         {
             var candidate = new ContourDocument { Version = document.Version, Blocks = document.Blocks, Pending = document.Pending, End = settings };
+            var old = document.End;
+            bool changed = old.GlobalX != settings.GlobalX || old.GlobalZ != settings.GlobalZ ||
+                old.Left != settings.Left || old.Diameter != settings.Diameter;
             Install(candidate, filename.Text, selectedBlock);
+            if (changed || (!settings.ToolEnabled && outputChoice.SelectedIndex == 2))
+                outputChoice.SelectedIndex = 1;
             modified = true;
-        }));
-    }
-
-    private async Task EditLocalAllowance()
-    {
-        int index = selectedBlock;
-        if ((uint)index >= (uint)document.Blocks.Count) return;
-        var old = document.Blocks[index].Allowance;
-        using var contour = ProjectReplay.Build(document);
-        await Navigation.PushModalAsync(new MachiningSettingsPage(index, old, document.End.Diameter, value =>
-        {
-            var candidate = new ContourDocument { Version = document.Version, Pending = document.Pending, End = document.End,
-                Blocks = document.Blocks.Select((block, i) => new ProjectBlock { Input = block.Input, EndChoice = block.EndChoice,
-                    CenterChoice = block.CenterChoice, Allowance = i == index ? value : block.Allowance }).ToList() };
-            Install(candidate, filename.Text, index);
-            modified = true;
-            if (outputChoice.SelectedIndex != 0) RefreshAllowanceOutput(outputChoice.SelectedIndex == 2);
         }));
     }
 
@@ -179,11 +165,14 @@ internal sealed class Viewer : ContentPage
                 jointChoices.Add(button);
             }
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException)
         {
             allowanceParts = null;
             listing.Text = ex.Message;
         }
+        previewNote.IsVisible = true;
+        previewNote.Text = allowanceParts == null ? "Расчёт не завершён. Откройте «Вывод»."
+            : tool ? "Синим показана траектория инструмента" : "Синим показан профиль с припуском";
         drawing.PreviewParts = allowanceParts ?? [];
         graph.Invalidate();
     }
@@ -216,6 +205,8 @@ internal sealed class Viewer : ContentPage
             var file = await AndroidProjectFile.PickAsync(false, "");
             if (file == null || !await CanReplace()) return;
             Install(file.Read(), file.Name);
+            outputChoice.SelectedIndex = document.End.GlobalX != 0 || document.End.GlobalZ != 0 ||
+                document.Blocks.Any(b => b.Allowance != null) ? 1 : 0;
             currentFile = file;
             modified = false;
         });
@@ -286,7 +277,7 @@ internal sealed class Viewer : ContentPage
             input.TransitionSize = previous.TransitionSize;
         }
         bool adding = index == document.Blocks.Count;
-        async Task<bool> Apply(CcBlock value)
+        async Task<bool> Apply(CcBlock value, BlockAllowance? allowance)
         {
             async Task<int?> Choose(string title, string[] variants)
             {
@@ -294,14 +285,19 @@ internal sealed class Viewer : ContentPage
                 await Navigation.PushModalAsync(choice);
                 return await choice.Result;
             }
-            var candidate = await BlockTransaction.Apply(document, index, value, Choose);
+            var candidate = value.Kind == (int)CcKind.Arc
+                ? BlockTransaction.Clone(document)
+                : await BlockTransaction.Apply(document, index, value, Choose);
             if (candidate == null) return false;
+            bool changed = candidate.Blocks[index].Allowance != allowance;
+            candidate.Blocks[index].Allowance = allowance;
             Install(candidate, filename.Text == "Откройте проект .contour" ? "Новый контур" : filename.Text, index);
+            if (changed) outputChoice.SelectedIndex = 1;
             if (adding) index++;
             modified = true;
             return true;
         }
-        await Navigation.PushModalAsync(new BlockEditor(input, index, adding, Apply, draft => MobilePreview.Calculate(document, index, draft)));
+        await Navigation.PushModalAsync(new BlockEditor(input, index, adding, adding ? null : document.Blocks[index].Allowance, document.End.Diameter, Apply, draft => MobilePreview.Calculate(document, index, draft)));
     }
 
     private void Install(ContourDocument candidate, string? title, int selected = -1)
@@ -309,6 +305,8 @@ internal sealed class Viewer : ContentPage
         var previousResult = outputChoice.SelectedIndex;
         using var contour = ProjectReplay.Build(candidate);
         var parts = contour.Profile();
+        allowanceSelections.Clear();
+        jointChoices.Clear();
         var lines = Enumerable.Range(0, contour.OutputCountScaled(2)).Select(i => contour.OutputLineScaled(i, 2));
         var text = string.Join(Environment.NewLine, lines);
         allowanceParts = null; allowanceText = ""; drawing.PreviewParts = [];
@@ -329,8 +327,7 @@ internal sealed class Viewer : ContentPage
             var button = new Button { Text = $"{i + 1} {symbol}", TextColor = Colors.Black,
                 BackgroundColor = blockStatus == CcStatus.Underdetermined ? Color.FromArgb("#E4EDFB") : Colors.White,
                 BorderColor = Colors.Gray, BorderWidth = 1, Padding = 0, WidthRequest = 52, HeightRequest = 52 };
-            if (block.Kind != (int)CcKind.Arc)
-                button.HandlerChanged += (_, _) =>
+            button.HandlerChanged += (_, _) =>
                 {
                     if (button.Handler?.PlatformView is Android.Views.View view)
                         view.LongClick += async (_, args) =>
@@ -346,7 +343,6 @@ internal sealed class Viewer : ContentPage
             };
             buttons.Add(button);
         }
-        localAllowanceSettings.IsVisible = false;
         blocks.Clear();
         foreach (var button in buttons) blocks.Add(button);
         blocks.Add(endMarker);
@@ -374,7 +370,6 @@ internal sealed class Viewer : ContentPage
         for (int i = 0; i < buttons.Count; i++) buttons[i].BorderWidth = i == index ? 3 : 1;
         drawing.Selected = index;
         selectedBlock = index;
-        localAllowanceSettings.IsVisible = true;
         using var contour = ProjectReplay.Build(candidate);
         status.Text = $"Блок {index + 1}: {StatusWord((CcStatus)contour.Status(index))}";
         graph.Invalidate();

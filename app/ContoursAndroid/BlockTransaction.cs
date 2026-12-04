@@ -105,7 +105,7 @@ internal static class BlockTransaction
         }
     }
 
-    private static ContourDocument Clone(ContourDocument original)
+    internal static ContourDocument Clone(ContourDocument original)
     {
         var blocks = new List<ProjectBlock>(original.Blocks.Count);
         foreach (var block in original.Blocks)

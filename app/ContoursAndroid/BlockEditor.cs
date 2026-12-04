@@ -2,9 +2,9 @@ using System.Globalization;
 
 namespace ContoursApp;
 
-internal sealed class BlockEditor : ContentPage
+internal sealed class BlockEditor : KeypadPage
 {
-    private readonly Func<CcBlock, Task<bool>> apply;
+    private readonly Func<CcBlock, BlockAllowance?, Task<bool>> apply;
     private readonly bool adding;
     private readonly Func<CcBlock, CcBlock?> preview;
     private readonly Dictionary<string, Entry> fields = [];
@@ -21,9 +21,9 @@ internal sealed class BlockEditor : ContentPage
     private Button? approachButton;
     private int approach;
 
-    public BlockEditor(CcBlock input, int index, bool adding, Func<CcBlock, Task<bool>> apply, Func<CcBlock, CcBlock?> preview)
+    public BlockEditor(CcBlock input, int index, bool adding, BlockAllowance? allowance, bool diameter, Func<CcBlock, BlockAllowance?, Task<bool>> apply, Func<CcBlock, CcBlock?> preview)
     {
-        this.preview = preview;
+        this.allowance = allowance; this.diameter = diameter; this.preview = preview;
         this.apply = apply;
         this.adding = adding;
         this.index = index;
@@ -34,6 +34,10 @@ internal sealed class BlockEditor : ContentPage
         BuildForm();
     }
 
+    private BlockAllowance? allowance;
+    private readonly bool diameter;
+    private Func<BlockAllowance?> readAllowance = () => null;
+    private List<Entry> visibleFields = [];
     private readonly NumericPad pad;
 
     private void BuildForm()
@@ -91,7 +95,7 @@ internal sealed class BlockEditor : ContentPage
             error.IsVisible = !string.IsNullOrEmpty(error.Text);
             heading.IsVisible = !error.IsVisible;
         };
-        form.Add(banner);
+
         var coords = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
         coords.Add(Field("X", input.X), 0, 0);
         coords.Add(Field("Z", input.Z), 1, 0);
@@ -100,7 +104,7 @@ internal sealed class BlockEditor : ContentPage
         {
             form.Add(Field("Длина", input.Line.Length));
             form.Add(Field("a1", input.Line.A1));
-            form.Add(Field("a2", input.Line.A2));
+
         }
         if (input.Kind != (int)CcKind.Arc)
         {
@@ -141,9 +145,70 @@ internal sealed class BlockEditor : ContentPage
         var layout = new Grid { Padding = 10, RowSpacing = 4,
             RowDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto) } };
         error.VerticalTextAlignment = TextAlignment.Center;
-        layout.Add(typeBar, 0, 0);
+        var extra = new VerticalStackLayout { Spacing = 6 };
+        var primary = orderedFields.ToList();
+        if (input.Kind == 1) extra.Add(Field("a2", input.Line.A2));
+        var allowanceMode = new Picker { Title = "Припуск блока", TextColor = Colors.Black,
+            ItemsSource = new[] { "Общий из End", "По X/Z", "По нормали", "Без припуска" },
+            SelectedIndex = allowance == null ? 0 : allowance.X == 0 && allowance.Z == 0 ? 3 : allowance.Normal ? 2 : 1 };
+        extra.Add(new Label { Text = "Припуск блока", TextColor = Colors.Black });
+        extra.Add(allowanceMode);
+        string x = diameter ? "X на диаметр, мм" : "X на радиус, мм";
+        const string z = "Смещение Z, мм", n = "По нормали (+ влево), мм";
+        double scale = diameter ? 2 : 1;
+        View Offset(string name, double value)
+        {
+            var view = Field(name, value == 0 ? default : new CcField { State = 1, Value = value });
+            extra.Add(view);
+            return view;
+        }
+        var xv = Offset(x, allowance is { Normal: false } ? allowance.X * scale : 0);
+        var zv = Offset(z, allowance is { Normal: false } ? allowance.Z : 0);
+        var nv = Offset(n, allowance is { Normal: true } ? allowance.X : 0);
+        readAllowance = () => allowanceMode.SelectedIndex switch
+        {
+            1 => new BlockAllowance { X = ReadField(x).Value / scale, Z = ReadField(z).Value },
+            2 => new BlockAllowance { Normal = true, X = ReadField(n).Value },
+            3 => new BlockAllowance(),
+            _ => null
+        };
+        var tabs = MobileButtons.Create("● ○   Дополнительно →");
+        var mainScroll = new ScrollView { Content = form };
+        var extraScroll = new ScrollView { Content = extra };
+        void Show(bool second)
+        {
+            mainScroll.IsVisible = !second;
+            extraScroll.IsVisible = second;
+            tabs.Text = second ? "← Геометрия   ○ ●" : "● ○   Дополнительно →";
+            xv.IsVisible = zv.IsVisible = allowanceMode.SelectedIndex == 1;
+            nv.IsVisible = allowanceMode.SelectedIndex == 2;
+            visibleFields = second ? orderedFields.Except(primary).Where(e =>
+                e == fields[x] || e == fields[z] ? xv.IsVisible : e != fields[n] || nv.IsVisible).ToList() : primary;
+            focused?.Unfocus();
+            focused = visibleFields.FirstOrDefault(e => e.IsEnabled && !e.IsReadOnly);
+            if (focused != null) FocusNumber(focused);
+        }
+        tabs.Clicked += (_, _) => Show(mainScroll.IsVisible);
+        allowanceMode.SelectedIndexChanged += (_, _) => Show(true);
+        foreach (var scroll in new[] { mainScroll, extraScroll })
+        {
+            var swipe = new SwipeGestureRecognizer { Direction = scroll == mainScroll ? SwipeDirection.Left : SwipeDirection.Right, Threshold = 55 };
+            swipe.Swiped += (_, _) => Show(scroll == mainScroll);
+            scroll.GestureRecognizers.Add(swipe);
+        }
+        bool arc = input.Kind == (int)CcKind.Arc;
+        if (arc)
+        {
+            typeBar.IsVisible = false;
+            coords.IsEnabled = false;
+            foreach (var field in primary) field.IsReadOnly = true;
+            form.Add(new Label { Text = "Геометрия дуги доступна только для просмотра.", TextColor = Colors.Black });
+        }
+        Show(arc);
+        layout.Add(new VerticalStackLayout { Children = { typeBar, banner, tabs } }, 0, 0);
 
-        layout.Add(new ScrollView { Content = form }, 0, 1);
+        layout.Add(mainScroll, 0, 1);
+        layout.Add(extraScroll, 0, 1);
         bool leftHanded = Preferences.Default.Get("left-handed", false);
         var actions = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new(new GridLength(leftHanded ? 2 : 1, GridUnitType.Star)), new(new GridLength(leftHanded ? 1 : 2, GridUnitType.Star)) } };
         actions.Add(cancel, leftHanded ? 1 : 0, 0);
@@ -152,7 +217,8 @@ internal sealed class BlockEditor : ContentPage
         layout.Add(pad, 0, 3);
         Content = layout;
         RefreshComputed();
-        var first = orderedFields.First(e => !e.IsReadOnly);
+        if (arc) return;
+        var first = primary.First(e => !e.IsReadOnly);
         focused = first;
         first.Loaded += (_, _) => FocusNumber(first);
         Dispatcher.Dispatch(() => FocusNumber(first));
@@ -252,8 +318,8 @@ internal sealed class BlockEditor : ContentPage
         catch (FormatException ex) { error.Text = ex.Message; return; }
         error.Text = "";
         RefreshComputed();
-        int next = PadInput.Next(orderedFields.IndexOf(current), orderedFields.Select(e => !e.IsReadOnly).ToArray());
-        if (next >= 0) { focused = orderedFields[next]; FocusNumber(focused); }
+        int next = PadInput.Next(visibleFields.IndexOf(current), visibleFields.Select(e => e.IsEnabled && !e.IsReadOnly).ToArray());
+        if (next >= 0) { focused = visibleFields[next]; FocusNumber(focused); }
     }
 
     private CcBlock Draft()
@@ -292,14 +358,14 @@ internal sealed class BlockEditor : ContentPage
 
     private void RefreshComputed()
     {
-        if (input.Kind != 1 || fields.Count != 6) return;
+        if (input.Kind != 1 || !fields.ContainsKey("a2") || !fields.ContainsKey("Переход, мм")) return;
         CcBlock? solved = null;
         try { solved = preview(Draft()); }
         catch (FormatException) { /* Still typing an expression. */ }
         catch (InvalidDataException) { /* Waiting for an earlier choice. */ }
         foreach (var (name, entry) in fields)
         {
-            if (name == "Переход, мм") continue;
+            if (name is not ("X" or "Z" or "Длина" or "a1" or "a2")) continue;
             CcField value = name switch { "X" => solved?.X ?? default, "Z" => solved?.Z ?? default,
                 "Длина" => solved?.Line.Length ?? default, "a1" => solved?.Line.A1 ?? default,
                 _ => solved?.Line.A2 ?? default };
@@ -337,10 +403,11 @@ internal sealed class BlockEditor : ContentPage
         busy = true;
         try
         {
-            var draft = Draft();
+            var draft = input.Kind == (int)CcKind.Arc ? input : Draft();
             error.Text = "";
-            if (!await apply(draft)) return;
+            if (!await apply(draft, readAllowance())) return;
             if (!adding) { await Navigation.PopModalAsync(); return; }
+            allowance = null;
             index++;
             input = new CcBlock { Kind = 1, Transition = draft.Transition, TransitionSize = draft.TransitionSize };
             BuildForm();

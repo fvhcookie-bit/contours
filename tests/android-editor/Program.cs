@@ -133,3 +133,12 @@ for (int attempt = 0; ; attempt++)
         arcSelections.Select(choice.Boundary, selectedIndex);
     }
 }
+
+cone.End = new EndSettings { GlobalX = 0.2, GlobalZ = 0.1, Left = false };
+var projected = cone.End.Calculate(coneKernel, cone.Blocks, false, []);
+Check(projected.Text == stockCone.Text && Math.Abs(projected.Parts[1].End.X - 20.3) < 1e-8,
+    "End пересчитывает рисунок и вывод одинаково");
+var stockDraft = BlockTransaction.Clone(cone);
+stockDraft.Blocks[1].Allowance = new BlockAllowance();
+Check(stockDraft.End.Calculate(coneKernel, stockDraft.Blocks, false, []).Text == nominal &&
+    cone.Blocks[1].Allowance == null, "Без припуска отменяет общий припуск только в копии блока");

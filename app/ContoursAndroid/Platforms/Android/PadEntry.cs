@@ -7,7 +7,48 @@ using Microsoft.Maui.Platform;
 
 namespace ContoursApp;
 
-internal sealed class PadEntry : Entry { }
+// Only numeric editors own the window keyboard policy. Restore it before file naming.
+internal abstract class KeypadPage : ContentPage
+{
+    private Android.Views.Window? guarded;
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        var window = Platform.CurrentActivity?.Window;
+        if (window?.Attributes is not { } attributes ||
+            attributes.Flags.HasFlag(WindowManagerFlags.AltFocusableIm)) return;
+        guarded = window;
+        window.AddFlags(WindowManagerFlags.AltFocusableIm);
+    }
+
+    protected override void OnDisappearing()
+    {
+        guarded?.ClearFlags(WindowManagerFlags.AltFocusableIm);
+        guarded = null;
+        base.OnDisappearing();
+    }
+}
+
+internal sealed class PadEntry : Entry
+{
+    public PadEntry()
+    {
+        // MAUI can request the IME explicitly after native focus, including on modal pages.
+        Focused += (_, _) =>
+        {
+            HideKeyboard();
+            Dispatcher.Dispatch(HideKeyboard);
+        };
+    }
+
+    private void HideKeyboard()
+    {
+        if (Handler?.PlatformView is not Android.Widget.EditText edit || !edit.HasFocus) return;
+        edit.ShowSoftInputOnFocus = false;
+        var manager = edit.Context?.GetSystemService(Android.Content.Context.InputMethodService) as InputMethodManager;
+        manager?.HideSoftInputFromWindow(edit.WindowToken, HideSoftInputFlags.None);
+    }
+}
 
 internal sealed class PadEntryHandler : EntryHandler
 {

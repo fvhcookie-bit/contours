@@ -2,8 +2,8 @@ using System.Globalization;
 
 namespace ContoursApp;
 
-// Both project-wide and block-specific settings use the construction keypad.
-internal sealed class MachiningSettingsPage : ContentPage
+// End uses the same keypad as the block editor.
+internal sealed class MachiningSettingsPage : KeypadPage
 {
     private readonly VerticalStackLayout form = new() { Padding = 12, Spacing = 6 };
     private readonly List<PadEntry> fields = [];
@@ -63,30 +63,6 @@ internal sealed class MachiningSettingsPage : ContentPage
         });
     }
 
-    internal MachiningSettingsPage(int index, BlockAllowance? source, bool diameter, Action<BlockAllowance?> apply)
-    {
-        Title = "Припуск блока";
-        Heading($"Припуск блока №{index + 1}");
-        var mode = Choice("Способ", ["Из End", "По X/Z", "По нормали"], source == null ? 0 : source.Normal ? 2 : 1);
-        var x = Number(diameter ? "Смещение X на диаметр, мм" : "Смещение X на радиус, мм",
-            source is { Normal: false } ? source.X * (diameter ? 2 : 1) : 0);
-        var z = Number("Смещение Z, мм", source is { Normal: false } ? source.Z : 0);
-        var n = Number("Смещение по нормали (+ влево), мм", source is { Normal: true } ? source.X : 0);
-        void Changed()
-        {
-            x.IsEnabled = z.IsEnabled = mode.SelectedIndex == 1;
-            n.IsEnabled = mode.SelectedIndex == 2;
-        }
-        mode.SelectedIndexChanged += (_, _) => Changed();
-        Changed();
-        Finish(() => apply(mode.SelectedIndex switch
-        {
-            1 => new BlockAllowance { X = Read(x) / (diameter ? 2 : 1), Z = Read(z) },
-            2 => new BlockAllowance { Normal = true, X = Read(n) },
-            _ => null
-        }));
-    }
-
     private void Heading(string text) => form.Add(new Label { Text = text, FontSize = 19,
         FontAttributes = FontAttributes.Bold, TextColor = Colors.Black });
     private Picker Side(string title, bool left) => Choice(title, ["Слева", "Справа"], left ? 0 : 1);
@@ -128,7 +104,7 @@ internal sealed class MachiningSettingsPage : ContentPage
     {
         var entry = active is { IsEnabled: true } ? active : fields.FirstOrDefault(f => f.IsEnabled);
         if (entry == null) return;
-        entry.Focus();
+        if (entry.Handler?.PlatformView is Android.Widget.EditText target) target.RequestFocus();
         if (key is "Enter" or "=")
         {
             try
@@ -141,7 +117,7 @@ internal sealed class MachiningSettingsPage : ContentPage
                 if (key == "Enter")
                 {
                     int next = PadInput.Next(fields.IndexOf(entry), fields.Select(f => f.IsEnabled).ToArray());
-                    if (next >= 0) fields[next].Focus();
+                    if (next >= 0 && fields[next].Handler?.PlatformView is Android.Widget.EditText nextField) nextField.RequestFocus();
                 }
             }
             catch (FormatException ex) { await DisplayAlertAsync(Title ?? "Ввод", ex.Message, "Закрыть"); }
