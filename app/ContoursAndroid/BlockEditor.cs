@@ -154,7 +154,7 @@ internal sealed class BlockEditor : KeypadPage
         extra.Add(new Label { Text = "Припуск блока", TextColor = Colors.Black });
         extra.Add(allowanceMode);
         string x = diameter ? "X на диаметр, мм" : "X на радиус, мм";
-        const string z = "Смещение Z, мм", n = "По нормали (+ влево), мм";
+        const string z = "Смещение Z, мм", n = "Расстояние по нормали, мм";
         double scale = diameter ? 2 : 1;
         View Offset(string name, double value)
         {
@@ -164,11 +164,15 @@ internal sealed class BlockEditor : KeypadPage
         }
         var xv = Offset(x, allowance is { Normal: false } ? allowance.X * scale : 0);
         var zv = Offset(z, allowance is { Normal: false } ? allowance.Z : 0);
-        var nv = Offset(n, allowance is { Normal: true } ? allowance.X : 0);
+        var side = new Picker { Title = "Сторона по ходу обхода", TextColor = Colors.Black,
+            ItemsSource = new[] { "Слева по ходу обхода", "Справа по ходу обхода" },
+            SelectedIndex = allowance is { Normal: true, X: > 0 } ? 0 : 1 };
+        extra.Add(side);
+        var nv = Offset(n, allowance is { Normal: true } ? Math.Abs(allowance.X) : 0);
         readAllowance = () => allowanceMode.SelectedIndex switch
         {
             1 => new BlockAllowance { X = ReadField(x).Value / scale, Z = ReadField(z).Value },
-            2 => new BlockAllowance { Normal = true, X = ReadField(n).Value },
+            2 => BlockAllowance.AlongNormal(ReadField(n).Value, side.SelectedIndex == 0),
             3 => new BlockAllowance(),
             _ => null
         };
@@ -181,7 +185,7 @@ internal sealed class BlockEditor : KeypadPage
             extraScroll.IsVisible = second;
             tabs.Text = second ? "← Геометрия   ○ ●" : "● ○   Дополнительно →";
             xv.IsVisible = zv.IsVisible = allowanceMode.SelectedIndex == 1;
-            nv.IsVisible = allowanceMode.SelectedIndex == 2;
+            side.IsVisible = nv.IsVisible = allowanceMode.SelectedIndex == 2;
             visibleFields = second ? orderedFields.Except(primary).Where(e =>
                 e == fields[x] || e == fields[z] ? xv.IsVisible : e != fields[n] || nv.IsVisible).ToList() : primary;
             focused?.Unfocus();

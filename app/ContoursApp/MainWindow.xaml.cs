@@ -97,7 +97,14 @@ public partial class MainWindow : Window
                 contour = candidate;
                 candidate = null;
                 old.Dispose();
+                var previous = endSettings;
                 endSettings = updated;
+                if (updated.ToolEnabled && (!previous.ToolEnabled || previous.ToolTip != updated.ToolTip ||
+                    previous.ToolRadius != updated.ToolRadius || previous.ToolLeft != updated.ToolLeft))
+                    OutputModeBox.SelectedIndex = 2;
+                else if (previous.GlobalX != updated.GlobalX || previous.GlobalZ != updated.GlobalZ ||
+                    previous.Left != updated.Left || (!updated.ToolEnabled && OutputModeBox.SelectedIndex == 2))
+                    OutputModeBox.SelectedIndex = 1;
                 allowanceSelections.Clear();
                 RefreshLists();
             }
@@ -121,6 +128,7 @@ public partial class MainWindow : Window
         }
         if (updated == null) blockAllowances.Remove(index);
         else blockAllowances[index] = updated;
+        OutputModeBox.SelectedIndex = 1;
         allowanceSelections.Clear();
         RefreshLists();
     }
@@ -153,9 +161,10 @@ public partial class MainWindow : Window
         {
             var document = Snapshot();
             var result = endSettings.Calculate(contour, document.Blocks, OutputModeBox.SelectedIndex == 2, allowanceSelections.Values);
-            allowancePreview = result.Parts;
+            var nominal = contour.Profile();
+            allowancePreview = document.Overlay(nominal, result.Parts, OutputModeBox.SelectedIndex == 2);
             OutputTextBox.Text = result.Text;
-            Plot.UpdateContour(contour.Profile(), contour, allowancePreview);
+            Plot.UpdateContour(nominal, contour, allowancePreview);
         }
         catch (AllowanceChoiceException choice)
         {
@@ -1293,7 +1302,10 @@ public partial class MainWindow : Window
                 (b.Line.A2.State != 0 ? $"a2 {Format(b.Line.A2)}°" : $"a1 {Format(b.Line.A1)}°");
             if (b.Kind == 2) details += $"\nR {Format(b.Radius)} · " + (b.Arc.Direction == 0 ? "против часовой" : "по часовой");
             if (b.Transition != 0) details += $"\n{(b.Transition == 1 ? "Фаска" : "Радиус")} {b.TransitionSize:G}";
-            if (blockAllowances.TryGetValue(i, out var allowance)) details += $"\nЛокальный припуск: X {allowance.X:G} Z {allowance.Z:G}";
+            if (blockAllowances.TryGetValue(i, out var allowance))
+                details += allowance.Normal
+                    ? $"\nПо нормали {Math.Abs(allowance.X):G} мм {(allowance.X < 0 ? "справа" : "слева")}"
+                    : $"\nЛокальный припуск X {allowance.X:G} Z {allowance.Z:G}";
             BlocksList.Items.Add(new { Icon = icon, Details = details,
                 Stripe = status == CcStatus.Underdetermined ? "SteelBlue" : "Transparent",
                 DetailVisibility = railExpanded ? Visibility.Visible : Visibility.Collapsed });

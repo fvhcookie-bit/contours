@@ -8,8 +8,8 @@
     <Nullable>enable</Nullable>
     <ApplicationTitle>Контуры</ApplicationTitle>
     <ApplicationId>com.fvhcookie.contours</ApplicationId>
-    <ApplicationDisplayVersion>1.4.1</ApplicationDisplayVersion>
-    <ApplicationVersion>7</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.2</ApplicationDisplayVersion>
+    <ApplicationVersion>8</ApplicationVersion>
     <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidPackageFormats>apk</AndroidPackageFormats>

@@ -12,8 +12,21 @@ public partial class LocalAllowanceWindow : Window
         InitializeComponent();
         Enabled.IsChecked = initial != null;
         Normal.IsChecked = initial?.Normal == true;
-        XValue.Text = (initial?.X ?? 0).ToString("R", CultureInfo.InvariantCulture);
+        Side.SelectedIndex = initial is { Normal: true, X: > 0 } ? 0 : 1;
+        void UpdateMode()
+        {
+            bool normal = Normal.IsChecked == true;
+            Side.Visibility = normal ? Visibility.Visible : Visibility.Collapsed;
+            ZLabel.Visibility = ZValue.Visibility = normal ? Visibility.Collapsed : Visibility.Visible;
+            DistanceLabel.Text = normal ? "Расстояние по нормали, мм" : "X, мм (на радиус)";
+        }
+        Normal.Checked += (_, _) => { Enabled.IsChecked = true; UpdateMode(); };
+        Normal.Unchecked += (_, _) => UpdateMode();
+        UpdateMode();
+        XValue.Text = (initial is { Normal: true } ? Math.Abs(initial.X) : initial?.X ?? 0).ToString("R", CultureInfo.InvariantCulture);
         ZValue.Text = (initial?.Z ?? 0).ToString("R", CultureInfo.InvariantCulture);
+        XValue.TextChanged += (_, _) => Enabled.IsChecked = true;
+        ZValue.TextChanged += (_, _) => Enabled.IsChecked = true;
         EndWindow.EnableExpressions(XValue);
         EndWindow.EnableExpressions(ZValue);
     }
@@ -27,14 +40,20 @@ public partial class LocalAllowanceWindow : Window
     private void Accept(object sender, RoutedEventArgs e)
     {
         if (Enabled.IsChecked != true) { Value = null; DialogResult = true; return; }
+        bool normal = Normal.IsChecked == true;
+        double z = 0;
         if (!NumericExpression.TryRead(XValue.Text, out double x) || !double.IsFinite(x) ||
-            !NumericExpression.TryRead(ZValue.Text, out double z) || !double.IsFinite(z) ||
-            (Normal.IsChecked == true && z != 0))
+            (!normal && (!NumericExpression.TryRead(ZValue.Text, out z) || !double.IsFinite(z))))
         {
-            Error.Text = "Введите конечные числа; при припуске по нормали Z должен быть равен нулю.";
+            Error.Text = "Проверьте значения припуска.";
             return;
         }
-        Value = new BlockAllowance { Normal = Normal.IsChecked == true, X = x, Z = z };
+        try
+        {
+            Value = normal ? BlockAllowance.AlongNormal(x, Side.SelectedIndex == 0)
+                           : new BlockAllowance { X = x, Z = z };
+        }
+        catch (FormatException ex) { Error.Text = ex.Message; return; }
         DialogResult = true;
     }
 }

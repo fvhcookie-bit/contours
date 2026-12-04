@@ -2,9 +2,9 @@
 #include "contour_c.h"
 
 #include "allowance.h"
-#include "tool_path.h"
 #include "contour.h"
 #include "output.h"
+#include "tool_path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -196,15 +196,17 @@ int contour_allowance_result_with_choices(ContourC *handle, const CCAllowance *a
                                           char *text, int text_capacity, int *part_count,
                                           int *text_bytes, int *failed_source,
                                           CCAllowanceIntersectionChoice *choice) {
-    return contour_machining_result(handle, allowances, count, choices, choice_count, 0, 1, 3, scale_x, parts, capacity, text, text_capacity, part_count, text_bytes, failed_source, choice);
+    return contour_machining_result(handle, allowances, count, choices, choice_count, 0, 1, 3,
+                                    scale_x, parts, capacity, text, text_capacity, part_count,
+                                    text_bytes, failed_source, choice);
 }
 
-int contour_machining_result(ContourC *handle, const CCAllowance *allowances,
-                                          int count, const int *choices, int choice_count, double tool_radius, int tool_left, int tool_tip,
-                                          int scale_x, CCProfilePart *parts, int capacity,
-                                          char *text, int text_capacity, int *part_count,
-                                          int *text_bytes, int *failed_source,
-                                          CCAllowanceIntersectionChoice *choice) {
+int contour_machining_result(ContourC *handle, const CCAllowance *allowances, int count,
+                             const int *choices, int choice_count, double tool_radius,
+                             int tool_left, int tool_tip, int scale_x, CCProfilePart *parts,
+                             int capacity, char *text, int text_capacity, int *part_count,
+                             int *text_bytes, int *failed_source,
+                             CCAllowanceIntersectionChoice *choice) {
     if (!part_count || !text_bytes || !failed_source || !choice)
         return CC_RESULT_INVALID;
     *part_count = 0;
@@ -213,7 +215,8 @@ int contour_machining_result(ContourC *handle, const CCAllowance *allowances,
     *choice = {-1, {}, {}};
     if (!handle || count < 0 || (!allowances && count != 0) || count != contour_size(handle) ||
         choice_count < 0 || (!choices && choice_count != 0) || capacity < 0 || text_capacity < 0 ||
-        (scale_x != 1 && scale_x != 2))
+        !std::isfinite(tool_radius) || tool_radius < 0 || (tool_left != 0 && tool_left != 1) ||
+        tool_tip < 1 || tool_tip > 8 || (scale_x != 1 && scale_x != 2))
         return CC_RESULT_INVALID;
 
     std::vector<contour::Allowance> by_source;
@@ -266,12 +269,11 @@ int contour_machining_result(ContourC *handle, const CCAllowance *allowances,
         }
         return CC_RESULT_GEOMETRY;
     }
-    if (!std::isfinite(tool_radius) || tool_radius < 0 || (tool_left != 0 && tool_left != 1) || tool_tip < 1 || tool_tip > 8)
-        return CC_RESULT_INVALID;
     if (tool_radius > 0) {
         std::vector<contour::ProfilePart> trajectory;
         if (!contour::toolPath(result, tool_radius, tool_left != 0, tool_tip, trajectory, failed)) {
-            if (failed < by_source.size()) *failed_source = static_cast<int>(failed);
+            if (failed < by_source.size())
+                *failed_source = static_cast<int>(failed);
             return CC_RESULT_TOOL;
         }
         result.swap(trajectory);

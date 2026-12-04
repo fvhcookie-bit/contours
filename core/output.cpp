@@ -30,14 +30,17 @@ Point offset(Point p, Point u, double d) {
 
 constexpr std::array<Point, 4> directions = {Point{0, 1}, Point{1, 0}, Point{0, -1}, Point{-1, 0}};
 
-bool trimToDirection(ProfilePart &incoming, Point v, double after, Transition t, ProfilePart &insert, bool terminal = false) {
+bool trimToDirection(ProfilePart &incoming, Point v, double after, Transition t,
+                     ProfilePart &insert, bool terminal = false) {
     const Point b = incoming.end;
     const bool initial = incoming.kind == ElementKind::Point;
     const double before = std::hypot(b.x - incoming.start.x, b.z - incoming.start.z);
-    if ((!initial && incoming.kind != ElementKind::Line) || (!initial && before <= kStorageTolerance))
+    if ((!initial && incoming.kind != ElementKind::Line) ||
+        (!initial && before <= kStorageTolerance))
         return false;
-    const Point u = initial ? directions.at(static_cast<std::size_t>(t.approach))
-                            : Point{(b.x - incoming.start.x) / before, (b.z - incoming.start.z) / before};
+    const Point u =
+        initial ? directions.at(static_cast<std::size_t>(t.approach))
+                : Point{(b.x - incoming.start.x) / before, (b.z - incoming.start.z) / before};
     const double turn = cross(u, v);
     if (std::abs(turn) < 1e-12)
         return false;
@@ -116,13 +119,14 @@ bool roundArcEnd(ProfilePart &part, Point exit, double radius, ProfilePart &inse
     const double distance = std::abs(cross(exit, relative));
     if (distance > std::abs(locus) + kStorageTolerance)
         return false;
-    const double h = std::sqrt(std::max(0.0, std::abs(locus) - distance) *
-                               (std::abs(locus) + distance));
+    const double h =
+        std::sqrt(std::max(0.0, std::abs(locus) - distance) * (std::abs(locus) + distance));
     const double alongRay = -(relative.x * exit.x + relative.z * exit.z);
     const double pi = std::acos(-1.0);
     const Point start{part.start.x - origin.x, part.start.z - origin.z};
     const double sweep = nearlyEqual(part.start, part.end) && part.arc.b2.value >= 360
-                             ? 2 * pi : arcTravel(start, radial, sense);
+                             ? 2 * pi
+                             : arcTravel(start, radial, sense);
     std::optional<ProfilePart> candidate;
     double remaining = 0;
     for (const double advance : {alongRay - h, alongRay + h}) {
@@ -136,7 +140,8 @@ bool roundArcEnd(ProfilePart &part, Point exit, double radius, ProfilePart &inse
         const Point filletEnd{end.x - center.x, end.z - center.z};
         const double filletSweep = arcTravel(filletStart, filletEnd, side);
         const double removed = arcTravel(unit, radial, sense);
-        if (removed > sweep + kStorageTolerance/r || filletSweep >= pi || filletSweep * radius <= kStorageTolerance)
+        if (removed > sweep + kStorageTolerance / r || filletSweep >= pi ||
+            filletSweep * radius <= kStorageTolerance)
             continue;
         if (candidate && !nearlyEqual(candidate->start, join))
             return false;
@@ -144,7 +149,8 @@ bool roundArcEnd(ProfilePart &part, Point exit, double radius, ProfilePart &inse
         candidate = ProfilePart{ElementKind::Arc, join, end, {}, radius, part.source};
         candidate->arc.i = {center.x, FieldState::Computed};
         candidate->arc.k = {center.z, FieldState::Computed};
-        candidate->arc.direction = side > 0 ? ArcDirection::CounterClockwise : ArcDirection::Clockwise;
+        candidate->arc.direction =
+            side > 0 ? ArcDirection::CounterClockwise : ArcDirection::Clockwise;
         candidate->arc.b2 = {filletSweep * 180 / pi, FieldState::Computed};
     }
     if (!candidate)
@@ -187,9 +193,11 @@ std::optional<std::vector<ProfilePart>> buildProfile(const Contour &contour) {
             return std::nullopt;
         ProfilePart insert{};
         const Point exit = directions.at(static_cast<std::size_t>(end.approach));
-        const bool ok = parts.back().kind == ElementKind::Arc && end.kind == TransitionKind::Round
-                      ? roundArcEnd(parts.back(), exit, end.size, insert)
-                      : trimToDirection(parts.back(), exit, std::numeric_limits<double>::infinity(), end, insert, true);
+        const bool ok =
+            parts.back().kind == ElementKind::Arc && end.kind == TransitionKind::Round
+                ? roundArcEnd(parts.back(), exit, end.size, insert)
+                : trimToDirection(parts.back(), exit, std::numeric_limits<double>::infinity(), end,
+                                  insert, true);
         if (!ok)
             return std::nullopt;
         if (nearlyEqual(parts.back().start, parts.back().end))

@@ -42,7 +42,7 @@ TEST(ToolPathTest, OffsetsEndpointsAlongLineNormalAndPreservesSources) {
     std::vector<ProfilePart> path;
     std::size_t failed = 99;
 
-    ASSERT_TRUE(contour::toolPath(stock, 2, true, 5, path, failed));
+    ASSERT_TRUE(contour::toolPath(stock, 2, false, 5, path, failed));
     ASSERT_EQ(path.size(), 1u);
     EXPECT_EQ(path[0].source, 4u);
     EXPECT_DOUBLE_EQ(path[0].start.x, 0);
@@ -52,17 +52,17 @@ TEST(ToolPathTest, OffsetsEndpointsAlongLineNormalAndPreservesSources) {
 }
 
 TEST(ToolPathTest, ClockwiseAndCounterClockwiseArcsAdjustRadiusOnOppositeSides) {
-    const auto ccw = arc({5, 0}, {0, 5}, {0, 0}, 5, ArcDirection::CounterClockwise, 1, 90);
-    const auto cw = arc({5, 0}, {0, -5}, {0, 0}, 5, ArcDirection::Clockwise, 2, 90);
+    const auto ccw = arc({5, 0}, {0, -5}, {0, 0}, 5, ArcDirection::CounterClockwise, 1, 90);
+    const auto cw = arc({5, 0}, {0, 5}, {0, 0}, 5, ArcDirection::Clockwise, 2, 90);
     std::vector<ProfilePart> path;
     std::size_t failed = 0;
 
     ASSERT_TRUE(contour::toolPath({ccw}, 1, true, 5, path, failed));
     ASSERT_EQ(path.size(), 1u);
-    EXPECT_DOUBLE_EQ(path[0].radius, 6);
+    EXPECT_DOUBLE_EQ(path[0].radius, 4);
     ASSERT_TRUE(contour::toolPath({cw}, 1, true, 5, path, failed));
     ASSERT_EQ(path.size(), 1u);
-    EXPECT_DOUBLE_EQ(path[0].radius, 4);
+    EXPECT_DOUBLE_EQ(path[0].radius, 6);
 }
 
 TEST(ToolPathTest, ReversingProfileAndSwitchingSideKeepsPhysicalOffset) {
@@ -85,7 +85,7 @@ TEST(ToolPathTest, T3UsesNegativeXAndZTipTranslation) {
     std::vector<ProfilePart> path;
     std::size_t failed = 0;
 
-    ASSERT_TRUE(contour::toolPath(stock, 0.5, true, 3, path, failed));
+    ASSERT_TRUE(contour::toolPath(stock, 0.5, false, 3, path, failed));
     ASSERT_EQ(path.size(), 1u);
     EXPECT_NEAR(path[0].start.x, 20.0, 1e-12);
     EXPECT_NEAR(path[0].start.z, -5.5, 1e-12);
@@ -106,3 +106,23 @@ TEST(ToolPathTest, ZeroRadiusIsExactIdentity) {
 }
 
 }  // namespace
+
+TEST(ToolPathTest, StartMarkerFollowsToolAndTangentArcStaysConnected) {
+    ProfilePart marker{};
+    marker.kind = ElementKind::Point;
+    marker.start = marker.end = {5, 5};
+    const auto straight = line({5, 5}, {5, 0}, 1);
+    const auto bend = arc({5, 0}, {0, -5}, {0, 0}, 5, ArcDirection::CounterClockwise, 2, 90);
+    std::vector<ProfilePart> path;
+    std::size_t failed = 0;
+    ASSERT_TRUE(contour::toolPath({marker, straight, bend}, 1, false, 3, path, failed));
+    ASSERT_EQ(path.size(), 3u);
+    EXPECT_EQ(path[0].kind, ElementKind::Point);
+    EXPECT_DOUBLE_EQ(path[0].end.x, 5);
+    EXPECT_DOUBLE_EQ(path[0].end.z, 4);
+    EXPECT_DOUBLE_EQ(path[1].end.x, path[2].start.x);
+    EXPECT_DOUBLE_EQ(path[1].end.z, path[2].start.z);
+    EXPECT_DOUBLE_EQ(path[2].radius, 6);
+    EXPECT_FALSE(contour::toolPath({marker}, 1, false, 3, path, failed));
+    EXPECT_TRUE(path.empty());
+}

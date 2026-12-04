@@ -57,7 +57,7 @@ internal sealed class Viewer : ContentPage
             int result = outputChoice.SelectedIndex;
             if (result != 0) RefreshAllowanceOutput(result == 2);
             else { listing.Text = originalText; previewNote.IsVisible = false; }
-            drawing.PreviewParts = result == 0 ? [] : allowanceParts ?? [];
+            if (result == 0) drawing.PreviewParts = [];
             graph.Invalidate();
         };
         endMarker = MobileButtons.Create("End");
@@ -138,7 +138,10 @@ internal sealed class Viewer : ContentPage
             bool changed = old.GlobalX != settings.GlobalX || old.GlobalZ != settings.GlobalZ ||
                 old.Left != settings.Left || old.Diameter != settings.Diameter;
             Install(candidate, filename.Text, selectedBlock);
-            if (changed || (!settings.ToolEnabled && outputChoice.SelectedIndex == 2))
+            if (settings.ToolEnabled && (!old.ToolEnabled || old.ToolTip != settings.ToolTip ||
+                old.ToolRadius != settings.ToolRadius || old.ToolLeft != settings.ToolLeft))
+                outputChoice.SelectedIndex = 2;
+            else if (changed || (!settings.ToolEnabled && outputChoice.SelectedIndex == 2))
                 outputChoice.SelectedIndex = 1;
             modified = true;
         }));
@@ -172,8 +175,8 @@ internal sealed class Viewer : ContentPage
         }
         previewNote.IsVisible = true;
         previewNote.Text = allowanceParts == null ? "Расчёт не завершён. Откройте «Вывод»."
-            : tool ? "Синим показана траектория инструмента" : "Синим показан профиль с припуском";
-        drawing.PreviewParts = allowanceParts ?? [];
+            : tool ? "Синим показана траектория инструмента" : "Синим показаны участки с припуском";
+        drawing.PreviewParts = document.Overlay(drawing.Parts, allowanceParts ?? [], tool);
         graph.Invalidate();
     }
 

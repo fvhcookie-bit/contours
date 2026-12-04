@@ -3,6 +3,7 @@
 #include "allowance.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -25,7 +26,7 @@ double dot(Point a, Point b) {
     return a.x * b.x + a.z * b.z;
 }
 double cross(Point a, Point b) {
-    return a.x * b.z - a.z * b.x;
+    return a.z * b.x - a.x * b.z;
 }
 double norm(Point a) {
     return std::hypot(a.x, a.z);
@@ -41,7 +42,7 @@ Point unit(Point p) {
 
 // X/Z orientation follows the core's positive-left convention used by allowance.cpp.
 Point leftNormal(Point direction) {
-    return {-direction.z, direction.x};
+    return {direction.z, -direction.x};
 }
 
 Point centre(const ProfilePart &part) {
@@ -102,11 +103,12 @@ bool lineCircle(const ProfilePart &line, const ProfilePart &arc, Point &result) 
         return false;
     const double height = std::sqrt(std::max(0.0, height2));
     const Point normal = leftNormal(u);
-    Point candidates[2] = {add(line.start, add(mul(u, along), mul(normal, height))),
-                           add(line.start, add(mul(u, along), mul(normal, -height)))};
+    const std::array<Point, 2> candidates = {
+        add(line.start, add(mul(u, along), mul(normal, height))),
+        add(line.start, add(mul(u, along), mul(normal, -height)))};
     bool found = false;
     double best = std::numeric_limits<double>::infinity();
-    for (Point candidate : candidates) {
+    for (const Point candidate : candidates) {
         if (onLineForward(line, candidate) && onArc(arc, candidate)) {
             const double distance = norm(sub(candidate, line.start));
             if (distance < best) {
@@ -133,11 +135,12 @@ bool circleCircle(const ProfilePart &a, const ProfilePart &b, Point &result) {
         return false;
     const Point foot = add(ca, mul(axis, along));
     const Point normal = leftNormal(axis);
-    Point candidates[2] = {add(foot, mul(normal, std::sqrt(std::max(0.0, height2)))),
-                           add(foot, mul(normal, -std::sqrt(std::max(0.0, height2))))};
+    const std::array<Point, 2> candidates = {
+        add(foot, mul(normal, std::sqrt(std::max(0.0, height2)))),
+        add(foot, mul(normal, -std::sqrt(std::max(0.0, height2))))};
     bool found = false;
     double best = std::numeric_limits<double>::infinity();
-    for (Point candidate : candidates) {
+    for (const Point candidate : candidates) {
         if (onArc(a, candidate) && onArc(b, candidate)) {
             const double distanceFromVertex = norm(sub(candidate, a.end));
             if (distanceFromVertex < best) {
@@ -159,7 +162,7 @@ ProfilePart shiftedPart(const ProfilePart &source, double radius, bool left) {
         result.end = add(source.end, offset);
     } else if (source.kind == ElementKind::Arc) {
         const double signedRadius =
-            left ? radius * directionSign(source) : -radius * directionSign(source);
+            left ? -radius * directionSign(source) : radius * directionSign(source);
         result.radius = source.radius + signedRadius;
         const Point c = centre(source);
         result.start = add(c, mul(unit(sub(source.start, c)), result.radius));
@@ -179,21 +182,21 @@ bool validPart(const ProfilePart &part) {
     return sweep(part) > eps && sweep(part) <= 2 * pi + eps;
 }
 
-ProfilePart roundJoin(Point vertex, Point start, Point end, double radius, bool left,
-                      std::size_t source) {
+ProfilePart roundJoin(Point vertex, Point start, Point end, double radius,
+                      const ProfilePart &incoming) {
     ProfilePart join{};
     join.kind = ElementKind::Arc;
     join.start = start;
     join.end = end;
     join.radius = radius;
-    join.source = source;
+    join.source = incoming.source;
     join.arc.i = {vertex.x, FieldState::Computed};
     join.arc.k = {vertex.z, FieldState::Computed};
-    join.arc.direction = cross(sub(start, vertex), sub(end, vertex)) * (left ? 1 : -1) >= 0
+    join.arc.direction = cross(sub(start, vertex), sub(end, vertex)) >= 0
                              ? ArcDirection::CounterClockwise
                              : ArcDirection::Clockwise;
-    double angle = std::abs(std::atan2(cross(sub(start, vertex), sub(end, vertex)),
-                                       dot(sub(start, vertex), sub(end, vertex))));
+    const double angle = std::abs(std::atan2(cross(sub(start, vertex), sub(end, vertex)),
+                                             dot(sub(start, vertex), sub(end, vertex))));
     join.arc.b2 = {angle * 180.0 / pi, FieldState::Computed};
     return join;
 }
@@ -223,21 +226,17 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
     failedSource = 0;
     if (!std::isfinite(radius) || radius < 0 || tip < 1 || tip > 8)
         return false;
-    if (radius == 0) {
-        out = stock;
-        for (const auto &part : stock)
-            if (!validPart(part)) {
-                failedSource = part.source;
-                out.clear();
-                return false;
-            }
-        return true;
-    }
     if (stock.empty())
         return true;
+    const std::size_t first = stock.front().kind == ElementKind::Point ? 1 : 0;
+    if (first && (!finite(stock.front().end) || (stock.size() == 1 && radius > 0))) {
+        failedSource = stock.front().source;
+        return false;
+    }
     std::vector<ProfilePart> shifted;
-    shifted.reserve(stock.size());
-    for (const auto &part : stock) {
+    shifted.reserve(stock.size() - first);
+    for (std::size_t i = first; i < stock.size(); ++i) {
+        const auto &part = stock.at(i);
         if (!validPart(part)) {
             failedSource = part.source;
             return false;
@@ -249,23 +248,36 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
         }
     }
     for (std::size_t i = 1; i < stock.size(); ++i) {
-        if (!nearlyEqual(stock[i - 1].end, stock[i].start)) {
-            failedSource = stock[i].source;
+        if (!nearlyEqual(stock.at(i - 1).end, stock.at(i).start)) {
+            failedSource = stock.at(i).source;
             return false;
         }
     }
 
+    if (radius == 0) {
+        out = stock;
+        return true;
+    }
     std::vector<ProfilePart> result;
     result.reserve(stock.size() * 2);
     for (std::size_t i = 0; i < shifted.size(); ++i) {
-        ProfilePart current = shifted[i];
+        ProfilePart current = shifted.at(i);
         if (i > 0) {
             Point join{};
             bool intersected = false;
             const auto &previous = result.back();
-            if (previous.kind == ElementKind::Line && current.kind == ElementKind::Line)
-                intersected = lineLine(previous, current, join);
-            else if (previous.kind == ElementKind::Line)
+            bool outside = false;
+            if (nearlyEqual(previous.end, current.start)) {
+                join = previous.end;
+                intersected = true;
+            } else if (previous.kind == ElementKind::Line && current.kind == ElementKind::Line) {
+                const Point a = sub(previous.end, previous.start),
+                            b = sub(current.end, current.start);
+                outside = cross(a, b) * (left ? 1 : -1) < 0;
+                intersected = !outside && lineLine(previous, current, join) &&
+                              dot(sub(join, previous.start), a) > 0 &&
+                              dot(sub(current.end, join), b) > 0;
+            } else if (previous.kind == ElementKind::Line)
                 intersected = lineCircle(previous, current, join);
             else if (current.kind == ElementKind::Line)
                 intersected = lineCircle(current, previous, join);
@@ -274,12 +286,12 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
             if (intersected) {
                 result.back().end = join;
                 current.start = join;
-            } else if (previous.kind == ElementKind::Line && current.kind == ElementKind::Line) {
-                const Point vertex = stock[i].start;
-                result.push_back(roundJoin(vertex, result.back().end, current.start, radius, left,
-                                           stock[i - 1].source));
+            } else if (outside) {
+                const Point vertex = stock.at(first + i).start;
+                result.push_back(roundJoin(vertex, result.back().end, current.start, radius,
+                                           stock.at(first + i - 1)));
             } else {
-                failedSource = stock[i].source;
+                failedSource = stock.at(first + i).source;
                 out.clear();
                 return false;
             }
@@ -292,6 +304,11 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
             out.clear();
             return false;
         }
+    }
+    if (first) {
+        auto origin = stock.front();
+        origin.start = origin.end = result.front().start;
+        result.insert(result.begin(), origin);
     }
     out = std::move(result);
     return true;

@@ -378,8 +378,9 @@ bool Contour::validSolvedJoints() const {
 
 bool Contour::setEnd(Transition end) {
     if ((end.kind != TransitionKind::None && end.kind != TransitionKind::Chamfer &&
-         end.kind != TransitionKind::Round) || !std::isfinite(end.size) || end.approach < 0 ||
-        end.approach > 3 || (end.kind == TransitionKind::None ? end.size != 0 : end.size <= 0))
+         end.kind != TransitionKind::Round) ||
+        !std::isfinite(end.size) || end.approach < 0 || end.approach > 3 ||
+        (end.kind == TransitionKind::None ? end.size != 0 : end.size <= 0))
         return false;
     Contour trial = *this;
     trial.end_ = end;

@@ -19,6 +19,23 @@ internal sealed class ContourDocument
         set => End = value ?? throw new InvalidDataException("Пустые настройки End.");
     }
 
+    // Filtering is for drawing only. Keep the complete P/R list and tool path.
+    internal CcProfilePart[] Overlay(CcProfilePart[] original, CcProfilePart[] result, bool tool)
+    {
+        if (tool || !Blocks.Any(b => b.Allowance != null) || original.Length != result.Length)
+            return result;
+        static bool Same(CcPoint a, CcPoint b) =>
+            Math.Abs(a.X - b.X) <= 0.00001 && Math.Abs(a.Z - b.Z) <= 0.00001;
+        return result.Where((part, i) =>
+        {
+            var old = original[i];
+            return part.Source != old.Source || part.Kind != old.Kind || !Same(part.End, old.End)
+                || (part.Kind != (int)CcKind.Point && !Same(part.Start, old.Start))
+                || (part.Kind == (int)CcKind.Arc && (!Same(part.Center, old.Center)
+                    || Math.Abs(part.Radius - old.Radius) > 0.00001 || part.Direction != old.Direction));
+        }).ToArray();
+    }
+
     public CcBlock? Pending { get; set; }
 
     private static readonly JsonSerializerOptions Format = new()
@@ -95,6 +112,13 @@ internal sealed class ProjectBlock
 
 internal sealed record BlockAllowance
 {
+    internal static BlockAllowance AlongNormal(double distance, bool left)
+    {
+        if (!double.IsFinite(distance) || distance < 0)
+            throw new FormatException("Введите неотрицательный припуск и выберите сторону обхода.");
+        return new BlockAllowance { Normal = true, X = left ? distance : -distance };
+    }
+
     public bool Normal { get; init; }
     public double X { get; init; }
     public double Z { get; init; }

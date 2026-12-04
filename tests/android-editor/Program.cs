@@ -142,3 +142,44 @@ var stockDraft = BlockTransaction.Clone(cone);
 stockDraft.Blocks[1].Allowance = new BlockAllowance();
 Check(stockDraft.End.Calculate(coneKernel, stockDraft.Blocks, false, []).Text == nominal &&
     cone.Blocks[1].Allowance == null, "Без припуска отменяет общий припуск только в копии блока");
+
+// D-048. Replay the five entered blocks, including unresolved coordinates and increments.
+var taper = new ContourDocument { Version = 1, Blocks = [
+    new() { Input = new() { X = Given(0), Z = Given(0) } },
+    new() { Input = new() { Kind = 1, Z = Given(0) } },
+    new() { Input = new() { Kind = 1, Z = new() { State = 3, Value = -2 }, Line = new() { A1 = Given(-45) } } },
+    new() { Input = new() { Kind = 1, X = Given(12.5), Z = Given(-58), Line = new() { A1 = Given(-2.8555556) } },
+        Allowance = BlockAllowance.AlongNormal(0.5, false) },
+    new() { Input = new() { Kind = 1, X = Given(12.5), Z = new() { State = 3, Value = -3 } } }
+] };
+using var stream48 = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(taper.Encode()));
+taper = ContourDocument.ReadStream(stream48);
+using var kernel48 = ProjectReplay.Build(taper);
+var nominal48 = kernel48.Profile();
+var stock48 = taper.End.Calculate(kernel48, taper.Blocks, false, []);
+Check(taper.Blocks[3].Allowance?.X == -0.5 && stock48.Text.Contains("P3 - X20.467 Z-2.527") &&
+    stock48.Text.Contains("P4 - X25.000 Z-47.964") && stock48.Text.Contains("P1 - X0.000 Z0.000"),
+    "Нормаль вправо сохраняется и даёт полный лист");
+Check(taper.Overlay(nominal48, stock48.Parts, false).Select(p => p.Source).SequenceEqual(new[] { 2, 3, 4 }),
+    "Подсвечены только фаска, конус и цилиндр");
+var offsets48 = new[] { (1,1), (1,-1), (-1,-1), (-1,1), (0,1), (1,0), (0,-1), (-1,0) };
+foreach (bool left48 in new[] { false, true })
+foreach (var (dx48, dz48) in offsets48)
+{
+    int tip48 = Array.IndexOf(offsets48, (dx48, dz48)) + 1;
+    var settings48 = taper.End with { ToolEnabled = true, ToolRadius = 0.4, ToolTip = tip48, ToolLeft = left48 };
+    var path48 = settings48.Calculate(kernel48, taper.Blocks, true, []).Parts;
+    Check(path48.Length == (left48 ? 5 : 8) && path48[0].Kind == 0 &&
+        Math.Abs(path48[0].End.X - dx48 * 0.4) < 1e-8 &&
+        Math.Abs(path48[0].End.Z - (dz48 + (left48 ? -1 : 1)) * 0.4) < 1e-8 &&
+        Math.Abs(path48[^1].End.X - (12.5 + (dx48 + (left48 ? -1 : 1)) * 0.4)) < 1e-8 &&
+        Math.Abs(path48[^1].End.Z - (-61 + dz48 * 0.4)) < 1e-8 &&
+        path48.Zip(path48.Skip(1)).All(pair => Math.Abs(pair.First.End.X - pair.Second.Start.X) < 1e-8 &&
+            Math.Abs(pair.First.End.Z - pair.Second.Start.Z) < 1e-8) &&
+        path48.Where(p => p.Kind == 2).All(p => p.Direction == 0 && Math.Abs(p.Radius - 0.4) < 1e-8) &&
+        taper.Overlay(nominal48, path48, true).Length == path48.Length,
+        $"T{tip48}, {(left48 ? "слева" : "справа")}, непрерывная траектория с припуском");
+}
+taper.Blocks[3].Allowance = new BlockAllowance { X = 0.5 };
+Check(taper.End.Calculate(kernel48, taper.Blocks, false, []).Text.Contains("P4 - X25.000 Z-47.976"),
+    "Осевое смещение сохраняет свой результат");

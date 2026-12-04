@@ -97,7 +97,8 @@ enum {
     CC_RESULT_GEOMETRY = 3,
     CC_RESULT_BUFFER = 4,
     CC_RESULT_ERROR = 5,
-    CC_RESULT_CHOICE = 6, CC_RESULT_TOOL = 7
+    CC_RESULT_CHOICE = 6,
+    CC_RESULT_TOOL = 7
 };
 typedef struct {
     int boundary;
@@ -114,12 +115,12 @@ int contour_allowance_result(ContourC *handle, const CCAllowance *allowances, in
 // choices[b] задаёт вариант 0 или 1. Значение -1 либо отсутствующая запись означает
 // незаданный выбор. CC_RESULT_CHOICE возвращает две точки в единицах ядра (X по радиусу)
 // и номер границы в choice. В этом случае выходные буферы профиля и текста не заполняются.
-int contour_machining_result(ContourC *handle, const CCAllowance *allowances,
-                                          int count, const int *choices, int choice_count, double tool_radius, int tool_left, int tool_tip,
-                                          int scale_x, CCProfilePart *parts, int capacity,
-                                          char *text, int text_capacity, int *part_count,
-                                          int *text_bytes, int *failed_source,
-                                          CCAllowanceIntersectionChoice *choice);
+int contour_machining_result(ContourC *handle, const CCAllowance *allowances, int count,
+                             const int *choices, int choice_count, double tool_radius,
+                             int tool_left, int tool_tip, int scale_x, CCProfilePart *parts,
+                             int capacity, char *text, int text_capacity, int *part_count,
+                             int *text_bytes, int *failed_source,
+                             CCAllowanceIntersectionChoice *choice);
 int contour_allowance_result_with_choices(ContourC *handle, const CCAllowance *allowances,
                                           int count, const int *choices, int choice_count,
                                           int scale_x, CCProfilePart *parts, int capacity,
