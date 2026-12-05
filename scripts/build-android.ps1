@@ -3,7 +3,9 @@ param(
     [string]$Ndk = $env:ANDROID_NDK_HOME,
     [string]$Jdk = $env:JAVA_HOME,
     [string]$CMake = 'cmake',
-    [string]$Ninja = 'ninja'
+    [string]$Ninja = 'ninja',
+    [ValidateSet('Debug', 'Release')]
+    [string]$Configuration = 'Debug'
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -18,4 +20,4 @@ foreach ($abi in 'arm64-v8a', 'x86_64') {
 }
 $properties = @("-p:AndroidSdkDirectory=$Sdk")
 if ($Jdk) { $properties += "-p:JavaSdkDirectory=$Jdk" }
-dotnet build "$root/app/ContoursAndroid/ContoursAndroid.csproj" -c Debug @properties
+dotnet build "$root/app/ContoursAndroid/ContoursAndroid.csproj" -c $Configuration @properties

@@ -17,6 +17,30 @@
     <PublishTrimmed>false</PublishTrimmed>
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <ContoursSigningDirectory Condition="'$(ContoursSigningDirectory)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../../contours-keystore'))</ContoursSigningDirectory>
+    <AndroidKeyStore>true</AndroidKeyStore>
+    <AndroidSigningKeyStore>$(ContoursSigningDirectory)/contours.keystore</AndroidSigningKeyStore>
+    <AndroidSigningKeyAlias>contours</AndroidSigningKeyAlias>
+    <AndroidSigningStorePass>file:$(ContoursSigningDirectory)/storepass.txt</AndroidSigningStorePass>
+    <AndroidSigningKeyPass>file:$(ContoursSigningDirectory)/keypass.txt</AndroidSigningKeyPass>
+  </PropertyGroup>
+  <Target Name="RequireReleaseKey" BeforeTargets="PrepareForBuild" Condition="'$(Configuration)' == 'Release'">
+    <Error Condition="'$(AndroidKeyStore)' != 'true' Or !Exists('$(AndroidSigningKeyStore)') Or !Exists('$(ContoursSigningDirectory)/storepass.txt') Or !Exists('$(ContoursSigningDirectory)/keypass.txt')"
+           Text="Release требует постоянный ключ и файлы паролей в $(ContoursSigningDirectory). Для разработки используйте Debug." />
+  </Target>
+  <Target Name="VerifyReleaseCertificate" AfterTargets="_Sign" Condition="'$(Configuration)' == 'Release'">
+    <Exec Command="&quot;$(JavaToolPath)/java&quot; -jar &quot;$(ApkSignerJar)&quot; verify --print-certs &quot;$(ApkFileSigned)&quot;" ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="ReleaseCertificateInfo" />
+    </Exec>
+    <ItemGroup>
+      <MatchingCertificate Include="@(ReleaseCertificateInfo)" Condition="'%(ReleaseCertificateInfo.Identity)' == 'Signer #1 certificate SHA-256 digest: 70c8a7d5b5b335580ebaf474157b5b5b08f5c37aac9408635d42a5c463c968fb'" />
+    </ItemGroup>
+    <Error Condition="'@(MatchingCertificate)' == ''"
+           Text="Сертификат APK не совпадает с постоянным сертификатом Contours. Публикация недопустима." />
+    <Message Importance="high" Text="Проверена релизная подпись $(ApkFileSigned)" />
+  </Target>
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <Compile Include="../Shared/UserGuide.cs;../ContoursApp/NativeMethods.cs;../ContoursApp/ContourDocument.cs;../ContoursApp/ProjectReplay.cs;../ContoursApp/NumericExpression.cs" />

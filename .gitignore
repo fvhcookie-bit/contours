@@ -1,6 +1,11 @@
 /vendor/engineering-standard/
 /vendor/eskd/
 /build/
+*.keystore
+*.jks
+storepass.txt
+keypass.txt
+passwords.txt
 app/ContoursApp/bin/
 app/ContoursApp/obj/
 
