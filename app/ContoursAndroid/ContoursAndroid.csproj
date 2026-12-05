@@ -19,6 +19,8 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <RunAOTCompilation>false</RunAOTCompilation>
+    <!-- Register JNI callbacks at runtime. The generated Release table missed MauiApplication.onCreate. -->
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
     <ContoursSigningDirectory Condition="'$(ContoursSigningDirectory)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../../contours-keystore'))</ContoursSigningDirectory>
     <AndroidKeyStore>true</AndroidKeyStore>
     <AndroidSigningKeyStore>$(ContoursSigningDirectory)/contours.keystore</AndroidSigningKeyStore>
