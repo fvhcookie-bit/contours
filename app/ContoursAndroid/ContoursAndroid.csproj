@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseMaui>true</UseMaui>
+    <SingleProject>true</SingleProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationTitle>Контуры</ApplicationTitle>
+    <ApplicationId>com.fvhcookie.contours</ApplicationId>
+    <ApplicationDisplayVersion>1.4.3</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <PublishTrimmed>false</PublishTrimmed>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <!-- Register JNI callbacks at runtime. The generated Release table missed MauiApplication.onCreate. -->
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
+    <ContoursSigningDirectory Condition="'$(ContoursSigningDirectory)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../../contours-keystore'))</ContoursSigningDirectory>
+    <AndroidKeyStore>true</AndroidKeyStore>
+    <AndroidSigningKeyStore>$(ContoursSigningDirectory)/contours.keystore</AndroidSigningKeyStore>
+    <AndroidSigningKeyAlias>contours</AndroidSigningKeyAlias>
+    <AndroidSigningStorePass>file:$(ContoursSigningDirectory)/storepass.txt</AndroidSigningStorePass>
+    <AndroidSigningKeyPass>file:$(ContoursSigningDirectory)/keypass.txt</AndroidSigningKeyPass>
+  </PropertyGroup>
+  <Target Name="RequireReleaseKey" BeforeTargets="PrepareForBuild" Condition="'$(Configuration)' == 'Release'">
+    <Error Condition="'$(AndroidKeyStore)' != 'true' Or !Exists('$(AndroidSigningKeyStore)') Or !Exists('$(ContoursSigningDirectory)/storepass.txt') Or !Exists('$(ContoursSigningDirectory)/keypass.txt')"
+           Text="Release требует постоянный ключ и файлы паролей в $(ContoursSigningDirectory). Для разработки используйте Debug." />
+  </Target>
+  <Target Name="VerifyReleaseCertificate" AfterTargets="_Sign" Condition="'$(Configuration)' == 'Release'">
+    <Exec Command="&quot;$(JavaToolPath)/java&quot; -jar &quot;$(ApkSignerJar)&quot; verify --print-certs &quot;$(ApkFileSigned)&quot;" ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="ReleaseCertificateInfo" />
+    </Exec>
+    <ItemGroup>
+      <MatchingCertificate Include="@(ReleaseCertificateInfo)" Condition="'%(ReleaseCertificateInfo.Identity)' == 'Signer #1 certificate SHA-256 digest: 70c8a7d5b5b335580ebaf474157b5b5b08f5c37aac9408635d42a5c463c968fb'" />
+    </ItemGroup>
+    <Error Condition="'@(MatchingCertificate)' == ''"
+           Text="Сертификат APK не совпадает с постоянным сертификатом Contours. Публикация недопустима." />
+    <Message Importance="high" Text="Проверена релизная подпись $(ApkFileSigned)" />
+  </Target>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    <Compile Include="../Shared/UserGuide.cs;../ContoursApp/NativeMethods.cs;../ContoursApp/ContourDocument.cs;../ContoursApp/ProjectReplay.cs;../ContoursApp/NumericExpression.cs" />
+    <AndroidNativeLibrary Include="../../build/android/arm64-v8a/libcontour.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="../../build/android/x86_64/libcontour.so" Abi="x86_64" />
+  </ItemGroup>
+  <ItemGroup><Compile Include="../Shared/AllowancePreviewSettings.cs" /></ItemGroup>
+</Project>

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ContoursApp;
 
@@ -14,9 +15,21 @@ public partial class MainWindow : Window
     private bool previewRunning; // защита от рекурсии: автозаполнение само вызывает TextChanged
     private bool dmsSyncing;     // защита от повторного срабатывания при синхронизации галочек
     private readonly Dictionary<int, int> chosenVariantByIndex = new();
+    private readonly Dictionary<int, int> chosenArcCenterByIndex = new();
     private int? pendingAlternativeIndex;
     private int pendingAlternativeWhich0;
     private bool pendingAppendAfterChoice;
+    private readonly AllowanceSelections allowanceSelections = new();
+    private CcProfilePart[]? allowancePreview;
+    private EndSettings endSettings = EndSettings.Default;
+    private readonly Dictionary<int, BlockAllowance> blockAllowances = new();
+
+    private void ResetAllowancePreview()
+    {
+        allowancePreview = null;
+        if (OutputModeBox == null) return;
+        OutputModeBox.SelectedIndex = 0;
+    }
 
     // Все поля ввода по именам: Collapsed-панели не входят в визуальное дерево,
     // поэтому обход FindVisualChildren их не видит — работаем через FindName.
@@ -37,8 +50,142 @@ public partial class MainWindow : Window
     public MainWindow() {
         InitializeComponent(); contour = new SafeContour(); Closed += (_, _) => contour.Dispose();
         PreviewKeyDown += Window_PreviewKeyDown;  // клавиатурные ускорители (W4)
+        TangentCheck.Checked += (_, _) => RefreshPreview();
+        TangentCheck.Unchecked += (_, _) => RefreshPreview();
+        TransitionSizeBox.TextChanged += (_, _) => RefreshPreview();
+        TransitionSizeBox.PreviewTextInput += (_, e) =>
+        {
+            if (e.Text != "=") return;
+            e.Handled = true;
+            if (NumericExpression.TryRead(TransitionSizeBox.Text, out double value))
+            {
+                TransitionSizeBox.Text = value.ToString("R", CultureInfo.InvariantCulture);
+                TransitionSizeBox.CaretIndex = TransitionSizeBox.Text.Length;
+            }
+            else ResultText.Text = "Введите размер перехода или числовое выражение.";
+        };
+        TransitionKindBox.SelectionChanged += (_, _) => RefreshPreview();
+        ApproachBox.SelectionChanged += (_, _) => RefreshPreview();
         HookPreviewSources();
         RefreshKindComboBox();
+        preferences = Preferences.Load();
+        DmsModeCheckBox.IsChecked = preferences.Dms;
+        if (preferences.Expanded) ToggleRail(this,new RoutedEventArgs());
+        RefreshShortcuts();
+        savedState = Snapshot().Encode();
+        UpdateProjectTitle();
+        Closing += (_,e) => { if (!MayLeaveProject()) e.Cancel = true; };
+    }
+
+    private void AllowanceInput_Changed(object sender, RoutedEventArgs e)
+    {
+        allowanceSelections.Clear();
+        RefreshAllowancePreview();
+    }
+
+    private void EditEnd_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new EndWindow(endSettings, updated =>
+        {
+            SafeContour? candidate = null;
+            try
+            {
+                var document = Snapshot();
+                candidate = ProjectReplay.Build(document, null, AppendMessage);
+                candidate.SetEnd(updated);
+                var old = contour;
+                contour = candidate;
+                candidate = null;
+                old.Dispose();
+                var previous = endSettings;
+                endSettings = updated;
+                if (updated.ToolEnabled && (!previous.ToolEnabled || previous.ToolTip != updated.ToolTip ||
+                    previous.ToolRadius != updated.ToolRadius || previous.ToolLeft != updated.ToolLeft))
+                    OutputModeBox.SelectedIndex = 2;
+                else if (previous.GlobalX != updated.GlobalX || previous.GlobalZ != updated.GlobalZ ||
+                    previous.Left != updated.Left || (!updated.ToolEnabled && OutputModeBox.SelectedIndex == 2))
+                    OutputModeBox.SelectedIndex = 1;
+                allowanceSelections.Clear();
+                RefreshLists();
+            }
+            finally { candidate?.Dispose(); }
+        }) { Owner = this };
+        dialog.ShowDialog();
+    }
+
+    private void EditLocalAllowance_Click(object sender, RoutedEventArgs e)
+    {
+        int index = BlocksList.SelectedIndex;
+        if (index < 0 || index >= contour.Size) { ResultText.Text = "Выберите блок контура."; return; }
+        var initial = blockAllowances.GetValueOrDefault(index);
+        var dialog = new LocalAllowanceWindow(initial) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        var updated = dialog.Value;
+        if (updated != null)
+        {
+            try { updated.Validate(); }
+            catch (System.IO.InvalidDataException ex) { Report(ex.Message); return; }
+        }
+        if (updated == null) blockAllowances.Remove(index);
+        else blockAllowances[index] = updated;
+        OutputModeBox.SelectedIndex = 1;
+        allowanceSelections.Clear();
+        RefreshLists();
+    }
+
+    private void AllowanceUnitsChanged(object sender, RoutedEventArgs e)
+    {
+        if (contour == null) return;
+        RefreshAllowancePreview();
+    }
+
+    private static bool TryNumber(TextBox box, out double value)
+    {
+        value = 0;
+        return string.IsNullOrWhiteSpace(box.Text) || NumericExpression.TryRead(box.Text, out value);
+    }
+
+    private void RefreshAllowancePreview()
+    {
+        if (contour == null) return;
+        AllowanceChoices.Children.Clear();
+        if (OutputModeBox == null || OutputModeBox.SelectedIndex == 0)
+        {
+            allowancePreview = null;
+            OutputTextBox.Text = string.Join(Environment.NewLine,
+                Enumerable.Range(0, contour.OutputCountScaled(2)).Select(i => contour.OutputLineScaled(i, 2)));
+            Plot?.UpdateContour(contour);
+            return;
+        }
+        try
+        {
+            var document = Snapshot();
+            var result = endSettings.Calculate(contour, document.Blocks, OutputModeBox.SelectedIndex == 2, allowanceSelections.Values);
+            var nominal = contour.Profile();
+            allowancePreview = document.Overlay(nominal, result.Parts, OutputModeBox.SelectedIndex == 2);
+            OutputTextBox.Text = result.Text;
+            Plot.UpdateContour(nominal, contour, allowancePreview);
+        }
+        catch (AllowanceChoiceException choice)
+        {
+            allowancePreview = null;
+            Plot.UpdateContour(contour);
+            OutputTextBox.Text = choice.Message;
+            for (int i = 0; i < choice.Points.Length; i++)
+            {
+                int index = i;
+                var button = new Button { Content = AllowanceSelections.Label(i, choice.Points[i]), Padding = new Thickness(8, 4, 8, 4) };
+                button.Click += (_, _) => { allowanceSelections.Select(choice.Boundary, index); RefreshAllowancePreview(); };
+                AllowanceChoices.Children.Add(button);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+        {
+            allowancePreview = null;
+            OutputTextBox.Text = ex.Message;
+            ResultText.Text = ex.Message;
+            Plot?.UpdateContour(contour);
+        }
     }
 
     // Живой предпросмотр (D-029): пересчёт пустых полей при любом изменении ввода.
@@ -47,8 +194,39 @@ public partial class MainWindow : Window
         foreach (string name in InputBoxNames)
             if (FindName(name) is TextBox box)
             {
-                box.TextChanged += (_, _) => { HideAlternativePanel(); RefreshPreview(); };
+                box.TextChanged += (_, _) => { HideAlternativePanel(keepPending: true); RefreshPreview(); };
                 box.GotKeyboardFocus += Input_GotKeyboardFocus;
+                box.PreviewTextInput += (_, e) =>
+                {
+                    if (e.Text != "=" && (!box.IsReadOnly || e.Text.Length != 1 || !"0123456789(+-.,".Contains(e.Text))) return;
+                    e.Handled = true;
+                    string replacement = e.Text;
+                    string input = box.Text.Trim();
+                    if (e.Text == "=" && !box.IsReadOnly && input.Length > 0 && input != "=")
+                    {
+                        string prefix = "";
+                        if (IsCoordinateBox(box) && (input.StartsWith("++") || input.StartsWith("--")))
+                        {
+                            prefix = input.Substring(0, 2);
+                            input = input.Substring(2);
+                        }
+                        if (!NumericExpression.TryRead(input, out double result))
+                        {
+                            ResultText.Text = "Проверьте выражение: вычислить значение не удалось.";
+                            return;
+                        }
+                        if (prefix.Length > 0 && result < 0)
+                        {
+                            prefix = prefix == "++" ? "--" : "++";
+                            result = -result;
+                        }
+                        replacement = prefix + result.ToString("R", CultureInfo.InvariantCulture);
+                    }
+                    box.IsReadOnly = false;
+                    box.ClearValue(TextBox.BackgroundProperty);
+                    box.Text = replacement;
+                    box.CaretIndex = box.Text.Length;
+                };
             }
         DirectionComboBox.SelectionChanged += (_, _) => RefreshPreview();
     }
@@ -62,7 +240,7 @@ public partial class MainWindow : Window
     private void Input_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         if (sender is not TextBox box) return;
-        if (box.IsReadOnly) { FocusFirstField(); return; }
+        if (box.IsReadOnly) return;
         if (box.Text.Length > 0 && box.SelectionLength == box.Text.Length)
             box.Select(box.Text.Length, 0);
     }
@@ -80,28 +258,15 @@ public partial class MainWindow : Window
     // Esc — отмена правки.
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && BuildTab.IsSelected)
+        if (MainMenu.IsKeyboardFocusWithin) return;
+        foreach (var pair in preferences.Keys)
         {
+            if (!Preferences.Matches(pair.Value,e)) continue;
+            if (pair.Key == "Delete" && (!BlocksList.IsKeyboardFocusWithin || Keyboard.FocusedElement is TextBox)) return;
+            if (!BuildTab.IsSelected && (pair.Key is "Edit" or "Accept" or "Cancel" or "Dms" or "Direction" || pair.Key.StartsWith("Type"))) return;
             e.Handled = true;
-            if (AlternativePanel.Visibility == Visibility.Visible) { ChooseAlternative(pendingAlternativeWhich0); return; }
-            AddBlock_Click(sender, e); return;
-        }
-        if (e.Key == Key.Escape && AlternativePanel.Visibility == Visibility.Visible) { e.Handled = true; HideAlternativePanel(); return; }
-        if (e.Key == Key.Escape && editingIndex != null) { e.Handled = true; CancelEdit(); return; }
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D && BuildTab.IsSelected)
-        { e.Handled = true; DmsModeCheckBox.IsChecked = !DmsMode; return; }
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.R && BuildTab.IsSelected)
-        {
-            e.Handled = true;
-            // Направление дуги важно только на дуге — на прочих типах Ctrl+R безвреден.
-            if (ArcFields.Visibility == Visibility.Visible)
-                DirectionComboBox.SelectedIndex = DirectionComboBox.SelectedIndex == 0 ? 1 : 0;
+            ExecuteCommand(pair.Key);
             return;
-        }
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.N) { e.Handled = true; Clear_Click(sender, e); return; }
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key >= Key.D1 && e.Key <= Key.D4) {
-            int index = e.Key - Key.D1;
-            if (index < KindComboBox.Items.Count) { KindComboBox.SelectedIndex = index; e.Handled = true; FocusFirstField(); }
         }
     }
 
@@ -124,6 +289,12 @@ public partial class MainWindow : Window
     {
         if (PointFields == null || KindComboBox.SelectedItem is not ComboBoxItem item) return;
         string tag = (string)item.Tag;
+        int previous = (editingIndex ?? contour.Size) - 1;
+        bool followsArc = previous >= 0 && contour.Block(previous).Kind == (int)CcKind.Arc;
+        TangentCheck.IsEnabled = tag == "arc" || (tag != "point" && followsArc);
+        TangentCheck.Visibility = TangentCheck.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        TransitionPanel.Visibility = tag == "arc" ? Visibility.Collapsed : Visibility.Visible;
+        ApproachBox.Visibility = tag == "point" ? Visibility.Visible : Visibility.Collapsed;
         PointFields.Visibility = tag == "point" ? Visibility.Visible : Visibility.Collapsed;
         LineFreeFields.Visibility = tag == "line" ? Visibility.Visible : Visibility.Collapsed;
         LineHFields.Visibility = tag == "hline" ? Visibility.Visible : Visibility.Collapsed;
@@ -179,7 +350,7 @@ public partial class MainWindow : Window
             if (dec.IsReadOnly || d.IsReadOnly) continue;
             if (toDms)
             {
-                if (!double.TryParse(dec.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value)) continue;
+                if (!NumericExpression.TryRead(dec.Text.Trim(), out double value)) continue;
                 (double dd, int mm, double ss, bool neg) = SplitDms(value);
                 d.Text = DmsDegreesText(dd, neg);
                 m.Text = mm.ToString(CultureInfo.InvariantCulture);
@@ -206,10 +377,11 @@ public partial class MainWindow : Window
         {
             string t = dText.Trim();
             negative = t.StartsWith("-");  // −0°30′: знак нуля виден только в тексте
-            if (!double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return false;
+            if (!NumericExpression.TryRead(t, out d)) return false;
+            negative = double.IsNegative(d);
         }
-        if (mText.Length > 0 && (!double.TryParse(mText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out m) || m < 0 || m >= 60)) return false;
-        if (sText.Length > 0 && (!double.TryParse(sText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out s) || s < 0 || s >= 60)) return false;
+        if (mText.Length > 0 && (!NumericExpression.TryRead(mText.Trim(), out m) || m < 0 || m >= 60)) return false;
+        if (sText.Length > 0 && (!NumericExpression.TryRead(sText.Trim(), out s) || s < 0 || s >= 60)) return false;
         double magnitude = Math.Abs(d) + m / 60.0 + s / 3600.0;
         value = negative ? -magnitude : magnitude;
         return true;
@@ -255,6 +427,7 @@ public partial class MainWindow : Window
             TextBox d = (TextBox)FindName(prefix + "DTextBox");
             TextBox m = (TextBox)FindName(prefix + "MTextBox");
             TextBox s = (TextBox)FindName(prefix + "STextBox");
+            if (d.Text.Trim() == "=" || m.Text.Trim() == "=" || s.Text.Trim() == "=") return true;
             if (d.IsReadOnly) return true;  // серое автозаполненное поле в блок не входит
             if (AngleInputEmpty(prefix, dms: true)) return true;
             if (!TryParseDms(d.Text.Trim(), m.Text.Trim(), s.Text.Trim(), out double value))
@@ -296,8 +469,33 @@ public partial class MainWindow : Window
 
     private void AppendNew()
     {
+        if (pendingAlternativeIndex is int unresolvedIndex &&
+            contour.ArcCenterAlternativeCount(unresolvedIndex) == 2)
+        {
+            ShowAlternativePanel(unresolvedIndex, pendingAppend: false);
+            ResultText.Text = "Сначала выберите центр дуги или исправьте её поля. Повторное добавление этой дуги заблокировано.";
+            return;
+        }
         if (!BuildBlockFromInputs(out CcBlock block)) return;
+        var beforeAppend = Snapshot();
         int result = contour.Append(ref block);
+        if (result == (int)CcAppendResult.Ok)
+        {
+            try { contour.SetEnd(endSettings); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+            {
+                var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+                contour.Dispose(); contour = restored;
+                ResultText.Text = "Блок не принят: " + ex.Message; return;
+            }
+        }
+        else if (result == (int)CcAppendResult.Ambiguous)
+        {
+            var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+            contour.Dispose(); contour = restored;
+        }
+        if (result == (int)CcAppendResult.Ambiguous) pendingInput = block;
+        else if (result == (int)CcAppendResult.Ok) pendingInput = null;
         if (result == (int)CcAppendResult.Ok)
         {
             if (contour.Status(contour.Size - 1) == (int)CcStatus.Multiple)
@@ -312,7 +510,8 @@ public partial class MainWindow : Window
         }
         else
         {
-            ResultText.Text = AppendMessage((CcAppendResult)result);
+            ResultText.Text = block.TangentToPrevious != 0 && result == (int)CcAppendResult.Contradiction
+                ? "Введённые размеры или направление обхода противоречат касательности стыка." : AppendMessage((CcAppendResult)result);
             // При Ambiguous статус предыдущего блока менялся — список нужно обновить.
             if (result == (int)CcAppendResult.Ambiguous)
             {
@@ -326,30 +525,73 @@ public partial class MainWindow : Window
 
     private void ShowAlternativePanel(int index, bool pendingAppend)
     {
+        int centerCount = contour.ArcCenterAlternativeCount(index);
+        if (centerCount > 0)
+        {
+            pendingAlternativeIndex = index;
+            pendingAppendAfterChoice = pendingAppend;
+            pendingAlternativeWhich0 = 0;
+            AlternativeButtonsPanel.Children.Clear();
+            for (int i = 0; i < centerCount; i++)
+            {
+                CcArcCenter center = contour.ArcCenterAlternative(index, i);
+                AddAlternativeButton(i, $"Вариант {i + 1}: I{Format(new CcField { Value = center.I, State = 2 }, true)} K{Format(new CcField { Value = center.K, State = 2 })}");
+            }
+            ShowAlternativePanelUi();
+            ResultText.Text = "Выберите центр дуги.";
+            ((Button)AlternativeButtonsPanel.Children[0]).Focus();
+            return;
+        }
         int count = contour.AlternativeCount(index);
-        if (count != 2) { HideAlternativePanel(); return; }
-        CcPoint first = contour.Alternative(index, 0);
-        CcPoint second = contour.Alternative(index, 1);
+        if (count <= 0) { HideAlternativePanel(); return; }
         int preferred = -1;
-        if (index > 0) preferred = SafeContour.TurningPreferred(contour.Start(index), contour.Angle(index - 1), first, second);
+        if (count == 2 && index > 0)
+        {
+            CcPoint first = contour.Alternative(index, 0);
+            CcPoint second = contour.Alternative(index, 1);
+            preferred = SafeContour.TurningPreferred(contour.Start(index), contour.Angle(index - 1), first, second);
+        }
         pendingAlternativeIndex = index;
         pendingAppendAfterChoice = pendingAppend;
         pendingAlternativeWhich0 = preferred == 1 ? 1 : 0;
-        CcPoint shown0 = pendingAlternativeWhich0 == 0 ? first : second;
-        CcPoint shown1 = pendingAlternativeWhich0 == 0 ? second : first;
-        AlternativeButton0.Content = $"Вариант 1: X{Format(new CcField { Value = shown0.X, State = 2 }, true)} Z{Format(new CcField { Value = shown0.Z, State = 2 })}";
-        AlternativeButton1.Content = $"Вариант 2: X{Format(new CcField { Value = shown1.X, State = 2 }, true)} Z{Format(new CcField { Value = shown1.Z, State = 2 })}";
-        AlternativeButton0.Tag = pendingAlternativeWhich0;
-        AlternativeButton1.Tag = 1 - pendingAlternativeWhich0;
-        AlternativePanel.Visibility = Visibility.Visible;
-        ResultText.Text = "Выберите один из двух вариантов. Enter — первый вариант, Esc — отмена.";
-        AlternativeButton0.Focus();
+        AlternativeButtonsPanel.Children.Clear();
+        for (int position = 0; position < count; position++)
+        {
+            int which = count == 2 && position == 0 ? pendingAlternativeWhich0 :
+                        count == 2 && position == 1 ? 1 - pendingAlternativeWhich0 : position;
+            CcPoint point = contour.Alternative(index, which);
+            AddAlternativeButton(which, $"Вариант {position + 1}: X{Format(new CcField { Value = point.X, State = 2 }, true)} Z{Format(new CcField { Value = point.Z, State = 2 })}");
+        }
+        ShowAlternativePanelUi();
+        ResultText.Text = "Выберите точку соединения.";
+        ((Button)AlternativeButtonsPanel.Children[0]).Focus();
     }
 
-    private void HideAlternativePanel()
+    private void AddAlternativeButton(int which, string content)
+    {
+        var button = new Button { Content = content, Tag = which, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 2, 6, 2) };
+        button.Click += AlternativeButton_Click;
+        AlternativeButtonsPanel.Children.Add(button);
+    }
+
+    private void ShowAlternativePanelUi()
+    {
+        AlternativePanel.Visibility = Visibility.Visible;
+        ReopenAlternativeButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void HideAlternativePanel(bool keepPending = false)
     {
         AlternativePanel.Visibility = Visibility.Collapsed;
-        pendingAlternativeIndex = null;
+        ReopenAlternativeButton.Visibility = keepPending && pendingAlternativeIndex.HasValue && editingIndex == null
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (!keepPending) pendingAlternativeIndex = null;
+    }
+
+    private void ReopenAlternative_Click(object sender, RoutedEventArgs e)
+    {
+        if (pendingAlternativeIndex is int index)
+            ShowAlternativePanel(index, pendingAppendAfterChoice);
     }
 
     private void AlternativeButton_Click(object sender, RoutedEventArgs e)
@@ -360,6 +602,24 @@ public partial class MainWindow : Window
     private void ChooseAlternative(int which)
     {
         if (pendingAlternativeIndex is not int index) return;
+        if (contour.ArcCenterAlternativeCount(index) > 0)
+        {
+            CcArcCenter center = contour.ArcCenterAlternative(index, which);
+            if (!contour.ResolveArcCenterAlternative(index, which))
+            {
+                HideAlternativePanel();
+                ResultText.Text = "Не удалось применить выбранный центр; контур не изменён.";
+                return;
+            }
+            chosenArcCenterByIndex[index] = which;
+            HideAlternativePanel();
+            ResultText.Text = $"Выбран центр дуги: I{Format(new CcField { Value = center.I, State = 2 }, true)} K{Format(new CcField { Value = center.K, State = 2 })}.";
+            RefreshLists();
+            ClearInputFields();
+            RefreshKindComboBox();
+            FocusFirstField();
+            return;
+        }
         CcPoint selected = contour.Alternative(index, which);
         if (!contour.ResolveAlternative(index, which))
         {
@@ -368,10 +628,12 @@ public partial class MainWindow : Window
             return;
         }
         chosenVariantByIndex[index] = which;
+        pendingInput = null;
         bool retryAppend = pendingAppendAfterChoice;
         HideAlternativePanel();
-        int selectedLabel = which == pendingAlternativeWhich0 ? 1 : 2;
-        ResultText.Text = $"Выбран вариант {selectedLabel}: X{Format(new CcField { Value = selected.X, State = 2 }, true)} Z{Format(new CcField { Value = selected.Z, State = 2 })} (продолжает движение).";
+        int selectedLabel = which + 1;
+        if (pendingAlternativeWhich0 == 1) selectedLabel = which == 1 ? 1 : 2;
+        ResultText.Text = $"Выбрана точка соединения {selectedLabel}: X{Format(new CcField { Value = selected.X, State = 2 }, true)} Z{Format(new CcField { Value = selected.Z, State = 2 })}.";
         if (retryAppend)
         {
             if (!BuildBlockFromInputs(out CcBlock block, silent: true))
@@ -380,15 +642,7 @@ public partial class MainWindow : Window
                 RefreshLists();
                 return;
             }
-            int result = contour.Append(ref block);
-            if (result != (int)CcAppendResult.Ok)
-            {
-                ResultText.Text += " Новый блок не добавлен: " + AppendMessage((CcAppendResult)result);
-                RefreshLists();
-                return;
-            }
-            ClearInputFields();
-            RefreshLists(); RefreshKindComboBox();
+            AppendRetriedBlock(ref block);
         }
         else
         {
@@ -399,19 +653,93 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool BuildBlockFromInputs(out CcBlock block) => BuildBlockFromInputs(out block, silent: false);
+    private void AppendRetriedBlock(ref CcBlock block)
+    {
+        var beforeAppend = Snapshot();
+        int result = contour.Append(ref block);
+        if (result == (int)CcAppendResult.Ok)
+        {
+            try { contour.SetEnd(endSettings); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+            {
+                var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+                contour.Dispose(); contour = restored;
+                ResultText.Text += " Новый блок не добавлен: " + ex.Message; return;
+            }
+        }
+        else if (result == (int)CcAppendResult.Ambiguous)
+        {
+            var restored = ProjectReplay.Build(beforeAppend, null, AppendMessage);
+            contour.Dispose(); contour = restored;
+        }
+        if (result == (int)CcAppendResult.Ambiguous) pendingInput = block;
+        else if (result == (int)CcAppendResult.Ok) pendingInput = null;
+        if (result == (int)CcAppendResult.Ambiguous)
+        {
+            ResultText.Text += " Новый блок ждёт выбора следующей точки соединения.";
+            ShowAlternativePanel(contour.Size - 1, pendingAppend: true);
+            RefreshLists();
+            return;
+        }
+        if (result != (int)CcAppendResult.Ok)
+        {
+            ResultText.Text += " Новый блок не добавлен: " + AppendMessage((CcAppendResult)result);
+            RefreshLists();
+            return;
+        }
+        int appendedIndex = contour.Size - 1;
+        RefreshLists();
+        if (contour.Status(appendedIndex) == (int)CcStatus.Multiple)
+        {
+            ResultText.Text += " Новый блок тоже имеет несколько решений.";
+            ShowAlternativePanel(appendedIndex, pendingAppend: false);
+            return;
+        }
+        ClearInputFields();
+        RefreshLists(); RefreshKindComboBox();
+    }
+
+    private bool BuildBlockFromInputs(out CcBlock block)
+    {
+        if (ComputeRequestedBoxes().Count > 0)
+        {
+            block = new CcBlock();
+            ResultText.Text = "Для вычисления поля с «=» нужны дополнительные данные или однозначное решение.";
+            return false;
+        }
+        return BuildBlockFromInputs(out block, silent: false);
+    }
 
     private bool BuildBlockFromInputs(out CcBlock block, bool silent)
     {
         block = new CcBlock();
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return false;
         string tag = (string)item.Tag; block.Kind = tag == "point" ? 0 : tag == "arc" ? 2 : 1;
-        bool hasBase = TryGetBase(out double baseX, out double baseZ);
+        if (tag != "arc" && !string.IsNullOrWhiteSpace(TransitionSizeBox.Text))
+        {
+            if (!NumericExpression.TryRead(TransitionSizeBox.Text, out double size) || size <= 0)
+            {
+                if (!silent) ResultText.Text = "Размер перехода должен быть положительным числом.";
+                return false;
+            }
+            block.Transition = TransitionKindBox.SelectedIndex + 1;
+            block.TransitionSize = size;
+            block.Approach = tag == "point" ? ApproachBox.SelectedIndex : 0;
+        }
+        block.TangentToPrevious = TangentCheck.IsEnabled && TangentCheck.IsChecked == true ? 1 : 0;
+        if (block.TangentToPrevious != 0 && (editingIndex ?? contour.Size) > 0 &&
+            contour.Block((editingIndex ?? contour.Size) - 1).Kind == (int)CcKind.Point)
+        {
+            if (!silent) ResultText.Text = "Предыдущая точка не задаёт направление касательной. Снимите флажок или сначала постройте отрезок либо дугу.";
+            return false;
+        }
+        double? baseX = PreviousCoordinate(true);
+        double? baseZ = PreviousCoordinate(false);
         bool dms = DmsMode;
         TextBox? x = tag switch { "point" => XTextBox, "line" => LineXTextBox, "vline" => VLineXTextBox, "arc" => ArcXTextBox, _ => null };
         TextBox? z = tag switch { "point" => ZTextBox, "line" => LineZTextBox, "hline" => HLineZTextBox, "arc" => ArcZTextBox, _ => null };
-        if (x != null && !TryCoordField(x, "X", baseX, hasBase, silent, out block.X)) return false;
-        if (z != null && !TryCoordField(z, "Z", baseZ, hasBase, silent, out block.Z)) return false;
+        if (x != null && !TryCoordField(x, "X", silent, out block.X)) return false;
+        if (z != null && !TryCoordField(z, "Z", silent, out block.Z)) return false;
         if (tag == "line") return TryField(LengthTextBox, "Длина", silent, out block.Line.Length) && TryAngleField("A1", silent, out block.Line.A1) && TryAngleField("A2", silent, out block.Line.A2);
         if (tag == "hline" || tag == "vline")
         {
@@ -420,10 +748,8 @@ public partial class MainWindow : Window
             block.Line.A1 = new CcField { Value = tag == "hline" ? 0 : 90, State = 1 };
             // Неизменяемая координата подставляется явно из конца предыдущего
             // блока (D-029): конец считается как «отрезок до точки», точно.
-            if (hasBase)
-            {
-                if (tag == "hline") block.X = GivenField(baseX); else block.Z = GivenField(baseZ);
-            }
+            if (tag == "hline" && baseX.HasValue) block.X = GivenField(baseX.Value);
+            if (tag == "vline" && baseZ.HasValue) block.Z = GivenField(baseZ.Value);
             return true;
         }
         if (tag == "arc")
@@ -440,27 +766,22 @@ public partial class MainWindow : Window
 
     // Базовая точка для приращений ++N/--N и подстановок (D-027, D-029): конец
     // последнего решённого блока при добавлении или начало правимого блока при правке.
-    private bool TryGetBase(out double baseX, out double baseZ)
+    private double? PreviousCoordinate(bool x)
     {
-        baseX = 0; baseZ = 0;
-        int before = editingIndex ?? contour.Size;
-        for (int index = before - 1; index >= 0; index--)
-        {
-            if (contour.Status(index) != (int)CcStatus.Solved) continue;
-            CcBlock last = contour.Block(index);
-            CcPoint start = contour.Start(index);
-            // У Г/В линий неизменяемая координата хранится как Unset — берём её из начала блока.
-            baseX = last.X.State == 0 ? start.X : last.X.Value;
-            baseZ = last.Z.State == 0 ? start.Z : last.Z.Value;
-            return true;
-        }
-        return false;
+        int index = (editingIndex ?? contour.Size) - 1;
+        if (index < 0) return null;
+        CcBlock previous = contour.Block(index);
+        CcField coordinate = x ? previous.X : previous.Z;
+        if (coordinate.State == 1 || coordinate.State == 2) return coordinate.Value;
+        if (contour.Status(index) != (int)CcStatus.Solved) return null;
+        CcPoint start = contour.Start(index);
+        return x ? start.X : start.Z;
     }
 
     // Поле координаты X/Z: число без префикса — абсолютное значение; ++N / --N —
     // приращение от базовой точки (D-027). Серые (read-only) поля — вычисленные,
     // в построение блока не входят: ядро пересчитает их само.
-    private bool TryCoordField(TextBox box, string name, double baseValue, bool hasBase, bool silent, out CcField field)
+    private bool TryCoordField(TextBox box, string name, bool silent, out CcField field)
     {
         field = new CcField();
         if (box.IsReadOnly) return true;
@@ -471,14 +792,13 @@ public partial class MainWindow : Window
             if (name == "X" && field.State == 1) field.Value /= 2.0;
             return true;
         }
-        if (!hasBase) { if (!silent) { ResultText.Text = "Приращение ++/-- недоступно: нет базовой точки (это первый блок или предыдущий не решён)."; box.Focus(); } return false; }
-        if (!double.TryParse(text.Substring(2), NumberStyles.Float, CultureInfo.InvariantCulture, out double delta))
+        if ((editingIndex ?? contour.Size) == 0) { if (!silent) { ResultText.Text = "Приращение ++/-- недоступно: нет базовой точки (это первый блок или предыдущий не решён)."; box.Focus(); } return false; }
+        if (!NumericExpression.TryRead(text.Substring(2), out double delta))
         { if (!silent) { ResultText.Text = "После ++ или -- должно быть число, например ++5 или --2.5."; box.Focus(); } return false; }
         // База хранится ядром в радиусах; X-приращение вводится диаметром,
         // поэтому сначала переводим только приращение и прибавляем к базе.
         if (name == "X") delta /= 2.0;
-        double value = text.StartsWith("++") ? baseValue + delta : baseValue - delta;
-        field = new CcField { Value = value, State = 1 };
+        field = new CcField { Value = text.StartsWith("++") ? delta : -delta, State = 3 };
         return true;
     }
 
@@ -490,8 +810,8 @@ public partial class MainWindow : Window
         // «=» — запрос вычисления (D-032): поле свободно, значение будет
         // подставлено как Given после решения (ComputeRequestedFields).
         if (box.Text.Trim() == "=") return true;
-        if (!double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
-        { if (!silent) { ResultText.Text = $"Поле «{name}» должно содержать число с точкой."; box.Focus(); } return false; }
+        if (!NumericExpression.TryRead(box.Text, out double value))
+        { if (!silent) { ResultText.Text = $"Поле «{name}» должно содержать число или выражение, например (12+3)/2."; box.Focus(); } return false; }
         field = new CcField { Value = value, State = 1 };
         return true;
     }
@@ -500,10 +820,9 @@ public partial class MainWindow : Window
     private System.Collections.Generic.List<TextBox> ComputeRequestedBoxes()
     {
         var requested = new System.Collections.Generic.List<TextBox>();
-        foreach (string name in InputBoxNames)
-            if (FindName(name) is TextBox box && box.Visibility == Visibility.Visible &&
-                !box.IsReadOnly && !IsEmpty(box) && box.Text.Trim() == "=")
-                requested.Add(box);
+        if (KindComboBox.SelectedItem is ComboBoxItem item)
+            foreach (var (box, _) in FieldBoxes((string)item.Tag, new CcBlock()))
+                if (!box.IsReadOnly && box.Text.Trim() == "=") requested.Add(box);
         return requested;
     }
 
@@ -518,12 +837,12 @@ public partial class MainWindow : Window
             foreach (var (candidate, field) in FieldBoxes(tag, b))
             {
                 if (!ReferenceEquals(candidate, box) || field.State == 0) continue;
-                previewRunning = true;
-                try
+                string? prefix = AngleGroupOf(box);
+                if (prefix != null && DmsMode)
                 {
-                    box.Text = FieldText(field, IsXBox(box));  // Given: белый, редактируемый
+                    SetAngleInputs(prefix, GivenField(field.Value));
                 }
-                finally { previewRunning = false; }
+                else box.Text = FieldText(field, IsXBox(box));
                 break;
             }
         }
@@ -540,35 +859,66 @@ public partial class MainWindow : Window
         try
         {
             ResetAutoFields();
-            if (!PanelHasInput()) return;
+            if (!PanelHasInput() && TangentCheck.IsChecked != true) return;
             if (!BuildBlockFromInputs(out CcBlock draft, silent: true)) return;
             bool singleCoordinateWithoutDirection = KindComboBox.SelectedItem is ComboBoxItem lineItem &&
                 (string)lineItem.Tag == "line" &&
                 ((draft.X.State != 0) != (draft.Z.State != 0)) &&
                 IsEmpty(LengthTextBox) && AngleInputEmpty("A1", DmsMode) && AngleInputEmpty("A2", DmsMode);
-            if (singleCoordinateWithoutDirection) return;
+            if (singleCoordinateWithoutDirection && ComputeRequestedBoxes().Count == 0) return;
             SafeContour temp = new SafeContour();
             try
             {
                 int replayCount = editingIndex ?? contour.Size;
                 for (int k = 0; k < replayCount; k++)
                 {
-                    CcBlock existing = editingIndex != null ? contour.BlockGiven(k) : contour.Block(k);
+                    CcBlock existing = contour.BlockGiven(k);
                     int existingResult;
                     int retries = 0;
                     do
                     {
                         existingResult = temp.Append(ref existing);
-                        if (existingResult != (int)CcAppendResult.Ambiguous || editingIndex == null || k == 0 || retries++ >= 3 || !ResolveForRebuild(temp, k - 1)) break;
+                        if (existingResult != (int)CcAppendResult.Ambiguous || k == 0 || retries++ >= 3 || !ResolveForRebuild(temp, k - 1)) break;
                     } while (true);
                     if (existingResult != (int)CcAppendResult.Ok) return;
-                    if (editingIndex != null && temp.Status(k) == (int)CcStatus.Multiple && !ResolveForRebuild(temp, k)) return;
+                    if (temp.Status(k) == (int)CcStatus.Multiple && !ResolveForRebuild(temp, k)) return;
                 }
                 int result = temp.Append(ref draft);
+                if (result == (int)CcAppendResult.Ok && editingIndex is int editedIndex &&
+                    temp.Status(temp.Size - 1) == (int)CcStatus.Multiple &&
+                    temp.ArcCenterAlternativeCount(temp.Size - 1) == 2)
+                    ResolveForRebuild(temp, editedIndex);
                 if (result == (int)CcAppendResult.Ok)
                 {
+                    // Не показываем серым ни одну сторону, пока у нового блока
+                    // остаётся выбор: иначе предпросмотр выглядел бы как молчаливый выбор.
+                    if (temp.Status(temp.Size - 1) == (int)CcStatus.Multiple) return;
                     CcBlock solved = temp.Block(temp.Size - 1);
                     FillComputedFields(solved);
+                    if (ComputeRequestedBoxes().Count > 0 && temp.Status(temp.Size - 1) == (int)CcStatus.Solved)
+                    {
+                        int index = temp.Size - 1;
+                        double degrees = temp.Angle(index) * 180.0 / Math.PI;
+                        if (solved.Kind == 1 && index > 0)
+                        {
+                            CcPoint start = temp.Start(index);
+                            if (solved.X.Value != start.X || solved.Z.Value != start.Z)
+                            {
+                                if (draft.Line.A2.State == 0) solved.Line.A1 = GivenField(degrees);
+                                if (draft.Line.A1.State == 0)
+                                    solved.Line.A2 = GivenField(Math.IEEERemainder(degrees - temp.Angle(index - 1) * 180.0 / Math.PI, 360));
+                            }
+                        }
+                        if (solved.Kind == 2)
+                        {
+                            solved.Arc.B1 = GivenField(degrees);
+                            CcPoint start = temp.Start(index);
+                            double first = Math.Atan2(start.Z - solved.Arc.K.Value, start.X - solved.Arc.I.Value);
+                            double last = Math.Atan2(solved.Z.Value - solved.Arc.K.Value, solved.X.Value - solved.Arc.I.Value);
+                            double sweep = (last - first) * (solved.Arc.Direction == 1 ? 1 : -1) * 180.0 / Math.PI;
+                            if (sweep != 0) solved.Arc.B2 = GivenField((sweep + 360) % 360);
+                        }
+                    }
                     ApplyComputeRequests(solved);  // «=» → Given-текст (D-032)
                 }
                 else
@@ -692,6 +1042,8 @@ public partial class MainWindow : Window
                 if (box.Name == prefix + "MTextBox") return mm.ToString(CultureInfo.InvariantCulture);
                 if (box.Name == prefix + "STextBox") return ss.ToString("0.####", CultureInfo.InvariantCulture);
             }
+        if (IsXBox(box) || box == ZTextBox || box == LineZTextBox || box == ArcZTextBox || box == HLineZTextBox || box == KTextBox)
+            return Format(field, IsXBox(box));
         return FieldText(field, IsXBox(box));
     }
 
@@ -742,25 +1094,38 @@ public partial class MainWindow : Window
 
     private void EditBlock_Click(object sender, RoutedEventArgs e)
     {
-        if (BlocksList.SelectedItem == null) { ResultText.Text = "Выберите блок в списке слева (или двойной клик по строке)."; return; }
+        if (BlocksList.SelectedIndex == contour.Size) { EditEnd_Click(this, e); return; }
+        if (BlocksList.SelectedIndex < 0 || BlocksList.SelectedIndex >= contour.Size) { ResultText.Text = "Выберите блок в списке слева (или двойной клик по строке)."; return; }
         StartEdit(BlocksList.SelectedIndex);
     }
 
-    private void BlocksList_DoubleClick(object sender, MouseButtonEventArgs e)
+    private void BrowseBlock(object sender, MouseButtonEventArgs e)
     {
-        if (BlocksList.SelectedIndex >= 0) StartEdit(BlocksList.SelectedIndex);
+        if (e.OriginalSource is not DependencyObject source ||
+            ItemsControl.ContainerFromElement(BlocksList, source) is not ListBoxItem row) return;
+        e.Handled = true;
+        BlocksList.SelectedItem = row.Content;
+        if (Keyboard.FocusedElement is not TextBox) BlocksList.Focus();
+        if (e.ClickCount == 2 && BlocksList.SelectedIndex == contour.Size) EditEnd_Click(this, new RoutedEventArgs());
+        else if (e.ClickCount == 2 && BlocksList.SelectedIndex >= 0 && BlocksList.SelectedIndex < contour.Size) StartEdit(BlocksList.SelectedIndex);
     }
+
+    private (int Kind, string Size, int Approach) transitionDraft;
 
     private void StartEdit(int index)
     {
+        if (index < 0 || index >= contour.Size) return;
+        if (editingIndex == null)
+            transitionDraft = (TransitionKindBox.SelectedIndex, TransitionSizeBox.Text, ApproachBox.SelectedIndex);
         editingIndex = index;
+        HideAlternativePanel(keepPending: true);
         EditButton.IsEnabled = false;
         AddButton.Content = "Сохранить правку (блок №" + (index + 1) + ")";
         RefreshKindComboBox();
         ResetAutoFields();
-        LoadBlockToInputs(contour.Block(index));
+        LoadBlockToInputs(contour.BlockGiven(index));
         RefreshPreview();
-        ResultText.Text = "Правка блока №" + (index + 1) + ": измените поля → «Сохранить правку» или Enter; Esc — отмена.";
+        ResultText.Text = "Правка блока №" + (index + 1) + ": измените поля → «Сохранить правку».";
         FocusFirstField();
     }
 
@@ -768,6 +1133,7 @@ public partial class MainWindow : Window
     {
         if (editingIndex == null) return;
         int index = editingIndex.Value;
+        var savedAllowances = blockAllowances.ToArray();
         if (!BuildBlockFromInputs(out CcBlock edited)) return;
         SafeContour temp = new SafeContour();
         int k = 0;
@@ -793,9 +1159,16 @@ public partial class MainWindow : Window
             ResultText.Text = "Правка не применена (цепочка без изменений): при пересчёте блок №" + (k + 1) + " не добавился. " + AppendMessage((CcAppendResult)result);
             return;
         }
+        try { temp.SetEnd(endSettings); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.InvalidDataException)
+        { temp.Dispose(); ResultText.Text = "Правка не применена: " + ex.Message; return; }
         contour.Dispose();
         contour = temp;
+        blockAllowances.Clear();
+        foreach (var pair in savedAllowances) blockAllowances[pair.Key] = pair.Value;
+        pendingInput = null;
         ExitEditMode();
+        HideAlternativePanel();
         ClearInputFields();
         RefreshLists(); RefreshKindComboBox();
         ResultText.Text = "Правка применена: блок №" + (index + 1) + " изменён, цепочка пересчитана.";
@@ -804,24 +1177,19 @@ public partial class MainWindow : Window
 
     private bool ResolveForRebuild(SafeContour candidate, int index)
     {
-        int which;
-        if (chosenVariantByIndex.TryGetValue(index, out int remembered))
-            which = remembered;
-        else
+        if (candidate.ArcCenterAlternativeCount(index) == 2)
         {
-            if (candidate.AlternativeCount(index) != 2) return false;
-            CcPoint first = candidate.Alternative(index, 0);
-            CcPoint second = candidate.Alternative(index, 1);
-            int preferred = index > 0 ? SafeContour.TurningPreferred(candidate.Start(index), candidate.Angle(index - 1), first, second) : -1;
-            if (preferred < 0) return false;
-            which = preferred;
+            if (!chosenArcCenterByIndex.TryGetValue(index, out int rememberedCenter)) return false;
+            return candidate.ResolveArcCenterAlternative(index, rememberedCenter);
         }
-        return candidate.ResolveAlternative(index, which);
+        return chosenVariantByIndex.TryGetValue(index, out int remembered) &&
+               candidate.ResolveAlternative(index, remembered);
     }
 
     private void CancelEdit()
     {
         ExitEditMode();
+        HideAlternativePanel(keepPending: true);
         ClearInputFields();
         RefreshKindComboBox();
         ResultText.Text = "Правка отменена.";
@@ -830,6 +1198,12 @@ public partial class MainWindow : Window
 
     private void ExitEditMode()
     {
+        if (editingIndex != null)
+        {
+            TransitionKindBox.SelectedIndex = transitionDraft.Kind;
+            TransitionSizeBox.Text = transitionDraft.Size;
+            ApproachBox.SelectedIndex = transitionDraft.Approach;
+        }
         editingIndex = null;
         AddButton.Content = "Добавить блок";
         EditButton.IsEnabled = true;
@@ -851,6 +1225,10 @@ public partial class MainWindow : Window
             else if (b.X.State == 0 && b.Line.A1.State == 1 && Math.Abs(b.Line.A1.Value) < 1e-9) tag = "hline";
             else if (b.Z.State == 0 && b.Line.A1.State == 1 && Math.Abs(b.Line.A1.Value - 90.0) < 1e-9) tag = "vline";
             SelectKindByTag(tag);
+            TransitionSizeBox.Text = b.Transition == 0 ? "" : b.TransitionSize.ToString("R", CultureInfo.InvariantCulture);
+            TransitionKindBox.SelectedIndex = b.Transition == 2 ? 1 : 0;
+            ApproachBox.SelectedIndex = b.Approach;
+            TangentCheck.IsChecked = b.TangentToPrevious != 0;
             switch (tag)
             {
                 case "point":
@@ -883,18 +1261,87 @@ public partial class MainWindow : Window
 
     // Текст для поля правки: только явно заданное значение (Given);
     // вычисленное или незаданное — пустая строка (пересчитается при сохранении).
-    private static string FieldTextGiven(CcField f, bool scaleX = false) => f.State == 1 ? (scaleX ? f.Value * 2.0 : f.Value).ToString("G", CultureInfo.InvariantCulture) : string.Empty;
+    private static string FieldTextGiven(CcField f, bool scaleX = false) => f.State == 3 ? (f.Value < 0 ? "--" : "++") + (Math.Abs(f.Value) * (scaleX ? 2 : 1)).ToString("G", CultureInfo.InvariantCulture) : f.State == 1 ? (scaleX ? f.Value * 2.0 : f.Value).ToString("G", CultureInfo.InvariantCulture) : string.Empty;
 
     private static bool IsXBox(TextBox box) => box.Name is "XTextBox" or "LineXTextBox" or "VLineXTextBox" or "ArcXTextBox" or "ITextBox";
 
-    private void RefreshLists() { BlocksList.Items.Clear(); for (int i = 0; i < contour.Size; i++) { CcBlock b = contour.Block(i); BlocksList.Items.Add(new { Number = i + 1, Kind = ((CcKind)b.Kind).ToString(), Status = StatusWord((CcStatus)contour.Status(i)), X = Format(b.X, scaleX: true), Z = Format(b.Z) }); } List<string> lines = new(); for (int i = 0; i < contour.OutputCountScaled(2); i++) lines.Add(contour.OutputLineScaled(i, 2)); OutputTextBox.Text = string.Join(Environment.NewLine, lines); }
+    private bool railExpanded;
+
+    private void ToggleRail(object sender, RoutedEventArgs e)
+    {
+        railExpanded = !railExpanded;
+        RailWidth.Width = new GridLength(railExpanded ? 230 : 72);
+        RailToggle.Content = railExpanded ? "Свернуть" : "Развернуть";
+        RefreshRail();
+    }
+
+    private void SelectPlotBlock(object sender, SelectionChangedEventArgs e) =>
+        Plot?.SelectBlock(BlocksList.SelectedIndex < contour.Size ? BlocksList.SelectedIndex : -1);
+
+    private void ZoomPlot(object sender, RoutedEventArgs e) =>
+        Plot.ChangeZoom(double.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture));
+
+    private void RefreshRail()
+    {
+        int selected = BlocksList.SelectedIndex;
+        BlocksList.Items.Clear();
+        for (int i = 0; i < contour.Size; i++)
+        {
+            var b = contour.Block(i);
+            var status = (CcStatus)contour.Status(i);
+            string kind = (CcKind)b.Kind switch { CcKind.Point => "Точка", CcKind.Arc => "Дуга", _ => "Отрезок" };
+            string icon = b.Kind == 0 ? "●" : b.Kind == 2 ? (b.Arc.Direction == 0 ? "↶" : "↷") : "╱";
+            if (b.Kind == 1 && status == CcStatus.Solved)
+            {
+                string[] directions = { "→", "↗", "↑", "↖", "←", "↙", "↓", "↘" };
+                int sector = (int)Math.Round(contour.Angle(i) / (Math.PI / 4));
+                icon = directions[(sector % 8 + 8) % 8];
+            }
+            string details = $"{i+1}. {kind} · {StatusWord(status)}\nX {Format(b.X,true)}   Z {Format(b.Z)}";
+            if (b.Kind == 1) details += $"\nL {Format(b.Line.Length)}   " +
+                (b.Line.A2.State != 0 ? $"a2 {Format(b.Line.A2)}°" : $"a1 {Format(b.Line.A1)}°");
+            if (b.Kind == 2) details += $"\nR {Format(b.Radius)} · " + (b.Arc.Direction == 0 ? "против часовой" : "по часовой");
+            if (b.Transition != 0) details += $"\n{(b.Transition == 1 ? "Фаска" : "Радиус")} {b.TransitionSize:G}";
+            if (blockAllowances.TryGetValue(i, out var allowance))
+                details += allowance.Normal
+                    ? $"\nПо нормали {Math.Abs(allowance.X):G} мм {(allowance.X < 0 ? "справа" : "слева")}"
+                    : $"\nЛокальный припуск X {allowance.X:G} Z {allowance.Z:G}";
+            BlocksList.Items.Add(new { Icon = icon, Details = details,
+                Stripe = status == CcStatus.Underdetermined ? "SteelBlue" : "Transparent",
+                DetailVisibility = railExpanded ? Visibility.Visible : Visibility.Collapsed });
+        }
+        BlocksList.Items.Add(new { Icon = "End", Details = "Окончание контура", Stripe = "Transparent", DetailVisibility = railExpanded ? Visibility.Visible : Visibility.Collapsed });
+        if (selected >= 0 && selected <= contour.Size) BlocksList.SelectedIndex = selected;
+    }
+
+    private void RefreshLists()
+    {
+        allowanceSelections.Clear();
+        RefreshRail();
+        if (OutputModeBox?.SelectedIndex > 0) RefreshAllowancePreview();
+        else Plot.UpdateContour(contour);
+        List<string> lines = new();
+        for (int i = 0; i < contour.OutputCountScaled(2); i++) lines.Add(contour.OutputLineScaled(i, 2));
+        if (OutputModeBox?.SelectedIndex == 0) OutputTextBox.Text = string.Join(Environment.NewLine, lines);
+        UpdateProjectTitle();
+    }
+
 
     private void Clear_Click(object sender, RoutedEventArgs e) {
+        if (!MayLeaveProject()) return;
+        projectPath = null;
+        pendingInput = null;
         ExitEditMode();
         chosenVariantByIndex.Clear();
+        chosenArcCenterByIndex.Clear();
+        ResetAllowancePreview();
         HideAlternativePanel();
-        contour.Clear(); RefreshLists(); RefreshKindComboBox();
+        TransitionSizeBox.Clear();
+        TransitionKindBox.SelectedIndex = 0;
+        ApproachBox.SelectedIndex = 0;
+        contour.Clear(); endSettings = EndSettings.Default; contour.SetEnd(endSettings); blockAllowances.Clear(); RefreshLists(); RefreshKindComboBox();
         ClearInputFields();
+        savedState = Snapshot().Encode(); UpdateProjectTitle();
         ResultText.Text = "Контур очищен.";  // поля ввода тоже очищаются (находка приёмки 2026-11-20)
         FocusFirstField();
     }
@@ -902,6 +1349,7 @@ public partial class MainWindow : Window
     private void ClearInputFields()
     {
         previewRunning = true;
+        TangentCheck.IsChecked = false;
         try
         {
             foreach (string name in InputBoxNames)
@@ -926,8 +1374,16 @@ public partial class MainWindow : Window
             if (!box.IsReadOnly && box.IsVisible) { box.Focus(); return; }
     }
 
-    private static string Format(CcField f, bool scaleX = false) => f.State == 0 ? "—" : (scaleX ? f.Value * 2.0 : f.Value).ToString("G", CultureInfo.InvariantCulture);
+    private static string Format(CcField f, bool scaleX = false)
+    {
+        if (f.State == 0) return "—";
+        if (f.State == 3) return FieldTextGiven(f, scaleX);
+        double value = scaleX ? f.Value * 2.0 : f.Value;
+        if (f.State == 1) return value.ToString("G", CultureInfo.InvariantCulture);
+        double rounded = Math.Round(value, 5);
+        return (rounded == 0 ? 0.0 : rounded).ToString("F5", CultureInfo.InvariantCulture);
+    }
     private static string StatusWord(CcStatus s) => s switch { CcStatus.Solved => "решён", CcStatus.Multiple => "несколько решений", CcStatus.Underdetermined => "мало данных", _ => "противоречие" };
     private static string StatusMessage(CcStatus s) => s switch { CcStatus.Solved => "Добавлено. Блок решён.", CcStatus.Underdetermined => "Добавлено. Данных мало — блок будет доопределён следующим шагом.", CcStatus.Multiple => "Добавлено. Несколько решений — уточните ввод (например, измените радиус/длину).", _ => "Противоречивые данные: решения нет. Блок не добавлен." };
-    private static string AppendMessage(CcAppendResult r) => r switch { CcAppendResult.Empty => "Контур начинается с точки.", CcAppendResult.Ambiguous => "Точка соединения неоднозначна: предыдущий блок имеет два варианта. Уточните ввод предыдущего или нового блока. Новый блок не добавлен.", CcAppendResult.UnresolvedPrevious => "Предыдущий блок не удаётся доопределить этим блоком. Новый блок не добавлен. Измените предыдущий или введите блок с явной конечной точкой.", CcAppendResult.Contradiction => "Противоречивые данные: решения нет. Блок не добавлен.", CcAppendResult.TailUnresolved => "Цепочка «мало данных» не закрывается этим блоком: нужен явный конец с направлением или осевое направление с перпендикулярной координатой (например, вдоль Z и X=50). Новый блок не добавлен.", _ => "Ошибка добавления." };
+    private static string AppendMessage(CcAppendResult r) => r switch { CcAppendResult.InvalidTransition => "Переход не помещается на смежных отрезках или не подходит к этому стыку. Проверьте предыдущий блок и размер перехода.", CcAppendResult.Empty => "Контур начинается с точки.", CcAppendResult.Ambiguous => "Точка соединения неоднозначна: предыдущий блок имеет два варианта. Уточните ввод предыдущего или нового блока. Новый блок не добавлен.", CcAppendResult.UnresolvedPrevious => "Предыдущий блок не удаётся доопределить этим блоком. Новый блок не добавлен. Измените предыдущий или введите блок с явной конечной точкой.", CcAppendResult.Contradiction => "Противоречивые данные: решения нет. Блок не добавлен.", CcAppendResult.TailUnresolved => "Цепочка «мало данных» не закрывается этим блоком: нужен явный конец с направлением или осевое направление с перпендикулярной координатой (например, вдоль Z и X=50). Новый блок не добавлен.", _ => "Ошибка добавления." };
 }

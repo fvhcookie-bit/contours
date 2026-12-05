@@ -64,6 +64,23 @@ TEST(Arc, EndPointAndRadiusMultiple) {
 
     const auto result = solveArc(block, startAt(0.0, 0.0));
     EXPECT_EQ(result.status, SolveStatus::Multiple);
+    ASSERT_EQ(result.centerSolutions.size(), 2u);
+    EXPECT_NEAR(result.centerSolutions[0].x, 10.0, 0.001);
+    EXPECT_NEAR(result.centerSolutions[0].z, 11.1803399, 0.001);
+    EXPECT_NEAR(result.centerSolutions[1].x, 10.0, 0.001);
+    EXPECT_NEAR(result.centerSolutions[1].z, -11.1803399, 0.001);
+}
+
+TEST(Arc, GivenCenterCoordinateFiltersAlternative) {
+    Element block;
+    block.kind = ElementKind::Arc;
+    block.x = given(6.0);
+    block.z = given(0.0);
+    block.radius = given(5.0);
+    block.arc.k = given(4.0);
+    const auto result = solveArc(block, startAt(0.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Solved);
+    EXPECT_NEAR(result.center.x, 3.0, 0.001);
 }
 
 TEST(Arc, EndPointAndCenter) {
@@ -143,7 +160,7 @@ TEST(Arc, CenterAndB2) {
     const auto result = solveArc(block, startAt(10.0, 0.0));
     EXPECT_EQ(result.status, SolveStatus::Solved);
     EXPECT_NEAR(result.end.x, 0.0, 0.0001);
-    EXPECT_NEAR(result.end.z, 10.0, 0.0001);
+    EXPECT_NEAR(result.end.z, -10.0, 0.0001);
     EXPECT_NEAR(result.radius, 10.0, 0.0001);
 }
 
@@ -158,7 +175,7 @@ TEST(Arc, CenterAndB2Clockwise) {
     const auto result = solveArc(block, startAt(10.0, 0.0));
     EXPECT_EQ(result.status, SolveStatus::Solved);
     EXPECT_NEAR(result.end.x, 0.0, 0.0001);
-    EXPECT_NEAR(result.end.z, -10.0, 0.0001);
+    EXPECT_NEAR(result.end.z, 10.0, 0.0001);
 }
 
 TEST(Arc, CenterAndB2RadiusMismatch) {

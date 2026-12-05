@@ -1,8 +1,29 @@
 /vendor/engineering-standard/
 /vendor/eskd/
 /build/
+*.keystore
+*.jks
+storepass.txt
+keypass.txt
+passwords.txt
 app/ContoursApp/bin/
 app/ContoursApp/obj/
 
 # Внутренние документы (не для GitHub): аудиты и промпты
 audits/
+
+# Локальные инструменты ИИ-сессий и настройки среды (не для GitHub)
+.opencode/
+opencode.jsonc
+AGENTS.md
+.vs/
+coverage/
+TestResults/
+*.user
+contours-keystore/
+
+/app/ContoursAndroid/bin/
+/app/ContoursAndroid/obj/
+
+/tests/android-editor/bin/
+/tests/android-editor/obj/

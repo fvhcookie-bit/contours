@@ -50,9 +50,25 @@ TEST(Line, LengthAndAngleA1) {
     block.line.a1 = given(30.0);
 
     const auto result = solveLine(block, startAt(10.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Multiple);
+    ASSERT_EQ(result.solutions.size(), 2u);
+    EXPECT_NEAR(result.solutions[0].x, 20.0, 0.0001);
+    EXPECT_NEAR(result.solutions[0].z, 17.3205, 0.0001);
+    EXPECT_NEAR(result.solutions[1].x, 0.0, 0.0001);
+    EXPECT_NEAR(result.solutions[1].z, -17.3205, 0.0001);
+}
+
+TEST(Line, FullySpecifiedEndpointFiltersLengthAndAngle) {
+    Element block;
+    block.kind = ElementKind::Line;
+    block.x = given(0.0);
+    block.z = given(-20.0);
+    block.line.length = given(20.0);
+    block.line.a1 = given(0.0);
+
+    const auto result = solveLine(block, startAt(0.0, 0.0));
     EXPECT_EQ(result.status, SolveStatus::Solved);
-    EXPECT_NEAR(result.end.x, 20.0, 0.0001);
-    EXPECT_NEAR(result.end.z, 17.3205, 0.0001);
+    EXPECT_TRUE(nearlyEqual(result.end, Point{0.0, -20.0}));
 }
 
 TEST(Line, UnderdeterminedWithoutData) {

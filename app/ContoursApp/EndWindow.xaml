@@ -1,0 +1,45 @@
+<Window x:Class="ContoursApp.EndWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="End — окончание контура" Width="430" Height="540" MinWidth="360" MinHeight="380" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="14">
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="DarkRed" Margin="0,4"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button IsCancel="True" Content="Отмена" Padding="12,5" Margin="0,0,6,0"/>
+                <Button IsDefault="True" Content="Принять End" Click="Accept" Padding="12,5"/>
+            </StackPanel>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <GroupBox Header="Завершение контура" Padding="8">
+                    <StackPanel>
+                        <ComboBox x:Name="Kind" SelectionChanged="ModeChanged"><ComboBoxItem Content="Без перехода"/><ComboBoxItem Content="Фаска"/><ComboBoxItem Content="Радиус"/></ComboBox>
+                        <StackPanel x:Name="TransitionFields">
+                            <TextBlock Text="Размер, мм"/><TextBox x:Name="TransitionSize"/>
+                            <TextBlock Text="Направление выхода"/><ComboBox x:Name="ExitDirection"><ComboBoxItem Content="→ +Z"/><ComboBoxItem Content="↑ +X"/><ComboBoxItem Content="← −Z"/><ComboBoxItem Content="↓ −X"/></ComboBox>
+                        </StackPanel>
+                    </StackPanel>
+                </GroupBox>
+                <GroupBox Header="Припуск на весь контур" Padding="8" Margin="0,8">
+                    <StackPanel>
+                        <CheckBox x:Name="Diameter" Content="Ввод X на диаметр" Checked="UnitsChanged" Unchecked="UnitsChanged"/>
+                        <TextBlock x:Name="XLabel"/><TextBox x:Name="XStock"/>
+                        <TextBlock Text="Z, мм"/><TextBox x:Name="ZStock"/>
+                        <TextBlock Text="Сторона припуска по ходу обхода"/>
+                        <ComboBox x:Name="StockSide"><ComboBoxItem Content="Слева"/><ComboBoxItem Content="Справа"/></ComboBox>
+                    </StackPanel>
+                </GroupBox>
+                <GroupBox Header="Траектория инструмента" Padding="8">
+                    <StackPanel>
+                        <CheckBox x:Name="ToolEnabled" Content="Рассчитывать условную вершину" Checked="ModeChanged" Unchecked="ModeChanged"/>
+                        <StackPanel x:Name="ToolFields">
+                            <TextBlock Text="Радиус вершины, мм"/><TextBox x:Name="Nose"/>
+                            <TextBlock Text="Ориентация условной вершины"/><ComboBox x:Name="Tip"/>
+                            <TextBlock Text="Сторона коррекции по ходу обхода"/>
+                            <ComboBox x:Name="ToolSide"><ComboBoxItem Content="Слева"/><ComboBoxItem Content="Справа"/></ComboBox>
+                        </StackPanel>
+                    </StackPanel>
+                </GroupBox>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

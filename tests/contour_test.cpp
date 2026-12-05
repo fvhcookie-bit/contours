@@ -94,6 +94,9 @@ TEST(Contour, UnderdeterminedThenSolvedByAngle) {
     Element angleOnly;
     angleOnly.kind = ElementKind::Line;
     angleOnly.line.a1 = given(30.0);
+    ASSERT_EQ(contour.append(angleOnly), AppendResult::Ambiguous);
+    ASSERT_EQ(contour.alternativeCount(1), 2u);
+    ASSERT_TRUE(contour.resolveAlternative(1, Contour::Variant{0}));
     EXPECT_EQ(contour.append(angleOnly), AppendResult::Ok);
 
     // Первый отрезок решён: конец = start + 15·(sin30, cos30).
@@ -211,8 +214,7 @@ TEST(Contour, ParallelRaysUnresolved) {
 
 TEST(Contour, PreviousAngleFromArc) {
     // Дуга: центр (0,10), радиус 10, раскрытие 90° против часовой.
-    // По формулам arc_solver: ex = 0 + 0·cos90 − (−10)·sin90 = 10,
-    // ez = 10 + 0·sin90 + (−10)·cos90 = 10 → конец (10,10).
+    // Из левой точки окружности обход против часовой приводит вниз, к X=-10.
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -226,30 +228,28 @@ TEST(Contour, PreviousAngleFromArc) {
     arc.arc.direction = ArcDirection::CounterClockwise;
     ASSERT_EQ(contour.append(arc), AppendResult::Ok);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
-    EXPECT_NEAR(contour.block(1).x.value, 10.0, 0.001);
+    EXPECT_NEAR(contour.block(1).x.value, -10.0, 0.001);
     EXPECT_NEAR(contour.block(1).z.value, 10.0, 0.001);
 
     // Линия с a2=0: носитель — луч под углом предыдущего элемента (дуги).
-    // Касательная дуги в (10,10): atan2(10,0) + 90° = 180°.
+    // В нижней точке касательная направлена вправо (+Z).
     Element a2Line;
     a2Line.kind = ElementKind::Line;
     a2Line.line.a2 = given(0.0);
     ASSERT_EQ(contour.append(a2Line), AppendResult::Ok);
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
 
-    // Доопределение линии-луча блоком с явным концом (15,5) и a1=90:
-    // обратный луч 270° из (15,5) пересекает луч 180° из (10,10) в (10,5).
-    // Точка (10,5) подтверждает, что previousAngle дуги = 180°.
+    // Следующая прямая Z=15 пересекает продолжение в (-10,15).
     Element explicitEnd;
     explicitEnd.kind = ElementKind::Line;
     explicitEnd.x = given(15.0);
-    explicitEnd.z = given(5.0);
+    explicitEnd.z = given(15.0);
     explicitEnd.line.a1 = given(90.0);
     EXPECT_EQ(contour.append(explicitEnd), AppendResult::Ok);
 
     EXPECT_EQ(contour.statusOf(2), SolveStatus::Solved);
-    EXPECT_NEAR(contour.block(2).x.value, 10.0, 0.01);
-    EXPECT_NEAR(contour.block(2).z.value, 5.0, 0.01);
+    EXPECT_NEAR(contour.block(2).x.value, -10.0, 0.01);
+    EXPECT_NEAR(contour.block(2).z.value, 15.0, 0.01);
 }
 
 TEST(Contour, LineWithoutCarrierBlocks) {
@@ -297,7 +297,7 @@ TEST(Contour, ContradictionNotAppended) {
 }
 
 TEST(Contour, Example6LengthAngle) {
-    // Пример 6 (D-023): длина 20, угол a1=30° от оси Z → Z положительно.
+    // Пример 6: выбираем конец со стороны положительного Z.
     Contour contour;
 
     ASSERT_EQ(contour.append(point(10.0, 0.0)), AppendResult::Ok);
@@ -308,6 +308,9 @@ TEST(Contour, Example6LengthAngle) {
     line.line.a1 = given(30.0);
     ASSERT_EQ(contour.append(line), AppendResult::Ok);
 
+    ASSERT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+    ASSERT_EQ(contour.alternativeCount(1), 2u);
+    ASSERT_TRUE(contour.resolveAlternative(1, Contour::Variant{0}));
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
     EXPECT_NEAR(contour.block(1).x.value, 20.0, 0.001);
     EXPECT_NEAR(contour.block(1).z.value, 17.321, 0.001);
@@ -476,8 +479,8 @@ TEST(Contour, SolvedSlopeAngleForNextA2) {
     EXPECT_NEAR(contour.block(3).z.value, -10.0, 0.001);
 }
 
-// Направленный вариант остаётся направленным: «угол + длина» решает конец
-// вдоль движения (−15° — «вниз-влево» по конвенции (sin, cos)), регресс.
+// Угол + длина задают две точки по обе стороны начала; выбор определяет
+// фактическое направление хорды.
 TEST(Contour, AngleWithLengthStaysDirectional) {
     Contour contour;
 
@@ -488,10 +491,13 @@ TEST(Contour, AngleWithLengthStaysDirectional) {
     line.line.a1 = given(-15.0);
     line.line.length = given(5.0);
     ASSERT_EQ(contour.append(line), AppendResult::Ok);
-    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
-    // d = (sin(−15°), cos(−15°)) = (−0.2588, 0.9659)
-    EXPECT_NEAR(contour.block(1).x.value, -1.2941, 0.001);
-    EXPECT_NEAR(contour.block(1).z.value, 4.8296, 0.001);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+    ASSERT_EQ(contour.alternativeCount(1), 2u);
+    ASSERT_TRUE(contour.resolveAlternative(1, Variant{1}));
+    // Второй вариант лежит в направлении, обратном углу a1.
+    EXPECT_NEAR(contour.block(1).x.value, 1.2941, 0.001);
+    EXPECT_NEAR(contour.block(1).z.value, -4.8296, 0.001);
+    EXPECT_NEAR(contour.angleOf(1), 2.8797932658, 0.001);
 }
 
 // --- Правила владельца 2026-11-22 (D-032 уточнение, шаг «ступенчатый вал
@@ -659,7 +665,7 @@ TEST(Contour, CascadeChamferScenario) {
     // не считая вручную начало фаски на торце и её приход по Z.
     // Точка на торце (0,0) → подход по торцу (только a1=90, «мало данных»)
     // → фаска a2=45 (поворот от подхода) + длина 2 → выход на диаметр:
-    // a1=180 (вдоль X) + X=50 (пин-прямая).
+    // a1=180 (вдоль −Z) + X=50 (пин-прямая).
     Contour contour;
 
     ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
@@ -681,6 +687,12 @@ TEST(Contour, CascadeChamferScenario) {
     toDiameter.kind = ElementKind::Line;
     toDiameter.line.a1 = given(180.0);  // вдоль −Z (аудит Н9: движение вдоль Z)
     toDiameter.x = given(50.0);         // пин-прямая x = 50
+    ASSERT_EQ(contour.append(toDiameter), AppendResult::Ambiguous);
+    auto opposite = contour;
+    ASSERT_TRUE(opposite.resolveAlternative(2, Variant{1}));
+    ASSERT_EQ(opposite.append(toDiameter), AppendResult::Ok);
+    EXPECT_NEAR(opposite.block(2).z.value, std::sqrt(2.0), 0.00001);
+    ASSERT_TRUE(contour.resolveAlternative(2, Variant{0}));
     EXPECT_EQ(contour.append(toDiameter), AppendResult::Ok);
 
     // Хвост закрыт: подход решён — конец x = 50 − 2·cos45° ≈ 48.5858, z = 0.
@@ -693,12 +705,36 @@ TEST(Contour, CascadeChamferScenario) {
     EXPECT_NEAR(contour.block(2).z.value, -2.0 * 0.7071067811865476, 0.001);
     // Длина подхода записана как Computed.
     EXPECT_EQ(contour.block(1).line.length.state, FieldState::Computed);
-    // Якорь: линия вдоль X на прямой x=50 от x=50 — «мало данных»
+    // Якорь: движение вдоль −Z на прямой x=50 от x=50 — «мало данных»
     // (координата избыточна), ждёт длины/конца.
     EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
     // Конец фаски — начало якоря (непрерывность, D-005).
     EXPECT_NEAR(contour.startOf(3).x, 50.0, 0.001);
     EXPECT_NEAR(contour.startOf(3).z, -2.0 * 0.7071067811865476, 0.001);
+}
+
+TEST(Contour, ConsecutiveRelativeChamfersUseTheirOwnStarts) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 10.0)), AppendResult::Ok);
+    Element approach;
+    approach.kind = ElementKind::Line;
+    approach.line.a1 = given(90.0);
+    ASSERT_EQ(contour.append(approach), AppendResult::Ok);
+    Element chamfer;
+    chamfer.kind = ElementKind::Line;
+    chamfer.line.a1 = given(-45.0);
+    chamfer.deltaZ = given(-2.0);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    ASSERT_EQ(contour.append(chamfer), AppendResult::Ok);
+    Element anchor;
+    anchor.kind = ElementKind::Line;
+    anchor.line.a1 = given(180.0);
+    anchor.x = given(25.0);
+    ASSERT_EQ(contour.append(anchor), AppendResult::Ok);
+    EXPECT_NEAR(contour.block(2).z.value, 8.0, 0.00001);
+    EXPECT_NEAR(contour.block(3).z.value, 6.0, 0.00001);
+    EXPECT_EQ(contour.blockGiven(3).deltaZ.value, -2.0);
+    EXPECT_FALSE(contour.blockGiven(3).z.hasValue());
 }
 
 TEST(Contour, CascadeRigidChainTwoFreeRejected) {
@@ -906,6 +942,8 @@ TEST(Contour, CascadeFreeRigidClosedByPin) {
     anchor.kind = ElementKind::Line;
     anchor.line.a1 = given(0.0);  // вдоль Z
     anchor.x = given(40.0);       // прямая x = 40
+    ASSERT_EQ(contour.append(anchor), AppendResult::Ambiguous);
+    ASSERT_TRUE(contour.resolveAlternative(2, Variant{0}));
     EXPECT_EQ(contour.append(anchor), AppendResult::Ok);
     EXPECT_EQ(contour.size(), 4u);
 
@@ -1104,6 +1142,8 @@ TEST(Contour, ChamferTailContinuationStubStart) {
     toDiameter.kind = ElementKind::Line;
     toDiameter.line.a1 = given(180.0);
     toDiameter.x = given(50.0);
+    ASSERT_EQ(contour.append(toDiameter), AppendResult::Ambiguous);
+    ASSERT_TRUE(contour.resolveAlternative(2, Variant{0}));
     ASSERT_EQ(contour.append(toDiameter), AppendResult::Ok);
     ASSERT_EQ(contour.size(), 4u);
     EXPECT_EQ(contour.statusOf(3), SolveStatus::Underdetermined);
@@ -1123,9 +1163,9 @@ TEST(Contour, ChamferTailContinuationStubStart) {
     EXPECT_NEAR(contour.startOf(3).z, -2.0 * 0.7071067811865476, 0.001);
 }
 
-TEST(Contour, ExplicitEndAnchorClosesTailByReverseRay) {
+TEST(Contour, ExplicitEndAnchorClosesTailByLine) {
     // Аудит 2026-11-22, S5 (З2): якорь «явный конец + направление» должен
-    // закрывать хвост обратным лучом (D-031a): свободный до (50,0), жёсткий
+    // закрывать хвост обратной прямой (D-033): свободный до (50,0), жёсткий
     // до (50,−3), якорь (50,−3)→(50,−1) длиной 2. Сейчас якорь трактуется
     // как ограничение-точка (конец (50,−1) не на луче свободного блока) и
     // цепочка отвергается с UnresolvedPrevious. Включается в шаге 3 плана.
@@ -1149,6 +1189,8 @@ TEST(Contour, ExplicitEndAnchorClosesTailByReverseRay) {
     anchor.line.a1 = given(0.0);
     anchor.x = given(50.0);
     anchor.z = given(-1.0);
+    ASSERT_EQ(contour.append(anchor), AppendResult::Ambiguous);
+    ASSERT_TRUE(contour.resolveAlternative(2, Variant{0}));
     EXPECT_EQ(contour.append(anchor), AppendResult::Ok);
     EXPECT_EQ(contour.size(), 4u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
@@ -1187,6 +1229,8 @@ TEST(Contour, DegenerateExplicitEndAnchorZeroLength) {
     anchor.line.a1 = given(0.0);
     anchor.x = given(50.0);
     anchor.z = given(-3.0);
+    ASSERT_EQ(contour.append(anchor), AppendResult::Ambiguous);
+    ASSERT_TRUE(contour.resolveAlternative(2, Variant{0}));
     EXPECT_EQ(contour.append(anchor), AppendResult::Ok);
     EXPECT_EQ(contour.size(), 4u);
     EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
@@ -1396,6 +1440,64 @@ TEST(Contour, MultipleAlternativesStoredAndResolved) {
     EXPECT_FALSE(contour.resolveAlternative(1, Variant{1}));
 }
 
+TEST(Contour, ArcCenterAlternativesResolveAndRebuildFromGiven) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.x = given(6.0);
+    arc.z = given(0.0);
+    arc.radius = given(5.0);
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    ASSERT_EQ(contour.statusOf(1), SolveStatus::Multiple);
+    ASSERT_EQ(contour.alternativeCount(1), 0u);
+    ASSERT_EQ(contour.arcCenterAlternativeCount(1), 2u);
+    EXPECT_NEAR(contour.arcCenterAlternative(1, Variant{0}).x, 3.0, 0.001);
+    EXPECT_NEAR(contour.arcCenterAlternative(1, Variant{0}).z, 4.0, 0.001);
+    EXPECT_NEAR(contour.arcCenterAlternative(1, Variant{1}).z, -4.0, 0.001);
+    EXPECT_TRUE(contour.resolveArcCenterAlternative(1, Variant{0}));
+    const Element solved = contour.block(1);
+    EXPECT_EQ(solved.x.state, FieldState::Given);
+    EXPECT_EQ(solved.z.state, FieldState::Given);
+    EXPECT_EQ(solved.radius.state, FieldState::Given);
+    EXPECT_NEAR(solved.arc.i.value, 3.0, 0.001);
+    EXPECT_NEAR(solved.arc.k.value, 4.0, 0.001);
+    EXPECT_EQ(solved.arc.i.state, FieldState::Computed);
+    EXPECT_EQ(solved.arc.k.state, FieldState::Computed);
+    EXPECT_NEAR(contour.angleOf(1), 4.0688878716, 0.001);
+
+    const Element input = contour.blockGiven(1);
+    EXPECT_EQ(input.x.state, FieldState::Given);
+    EXPECT_EQ(input.arc.i.state, FieldState::Unset);
+    Contour rebuilt;
+    ASSERT_EQ(rebuilt.append(point(0.0, 0.0)), AppendResult::Ok);
+    ASSERT_EQ(rebuilt.append(input), AppendResult::Ok);
+    EXPECT_EQ(rebuilt.statusOf(1), SolveStatus::Multiple);
+    EXPECT_EQ(rebuilt.arcCenterAlternativeCount(1), 2u);
+}
+
+TEST(Contour, GivenArcCenterCoordinateFiltersAndIsPreserved) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0.0, 0.0)), AppendResult::Ok);
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.x = given(6.0);
+    arc.z = given(0.0);
+    arc.radius = given(5.0);
+    arc.arc.k = given(4.0);
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(1), SolveStatus::Solved);
+    EXPECT_EQ(contour.block(1).arc.i.state, FieldState::Computed);
+    EXPECT_EQ(contour.block(1).arc.k.state, FieldState::Given);
+    EXPECT_NEAR(contour.block(1).arc.i.value, 3.0, 0.001);
+    EXPECT_NEAR(contour.block(1).arc.k.value, 4.0, 0.001);
+
+    Contour incompatible;
+    ASSERT_EQ(incompatible.append(point(0.0, 0.0)), AppendResult::Ok);
+    arc.arc.k = given(0.0);
+    EXPECT_EQ(incompatible.append(arc), AppendResult::Contradiction);
+}
+
 TEST(Contour, StepTwoMultipleKeepsCandidates) {
     // Дуга >180° через носитель (ArcOver180ViaCarrier): два пересечения
     // прямой x=18.6603 с окружностью (центр (10,0), R=10) — кандидаты
@@ -1496,4 +1598,90 @@ TEST(Contour, TurningPreferenceMonotonicZThenPositiveX) {
     EXPECT_EQ(contour::turningPreferred(start, pi / 2.0, contour::Point{2.0, 3.0},
                                         contour::Point{3.0, 4.0}),
               -1);
+}
+TEST(Contour, TangentQuarterTurnRetainsConstraintAndComputesCenterBeforeEnd) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0, 0)), AppendResult::Ok);
+    ASSERT_EQ(contour.append(lineToEnd(8, 0)), AppendResult::Ok);
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.tangentToPrevious = true;
+    arc.arc.direction = ArcDirection::CounterClockwise;
+    arc.radius = given(2);
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    EXPECT_EQ(contour.statusOf(2), SolveStatus::Underdetermined);
+    EXPECT_NEAR(contour.block(2).arc.i.value, 8, 1e-9);
+    EXPECT_NEAR(contour.block(2).arc.k.value, -2, 1e-9);
+    EXPECT_TRUE(contour.blockGiven(2).tangentToPrevious);
+    EXPECT_FALSE(contour.blockGiven(2).arc.i.hasValue());
+}
+
+TEST(Contour, DirectedJointsDistinguishArcTraversalAndContinuation) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0, 0)), AppendResult::Ok);
+    ASSERT_EQ(contour.append(lineToEnd(8, 0)), AppendResult::Ok);
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.tangentToPrevious = true;
+    arc.arc.i = given(8);
+    arc.arc.k = given(-2);
+    arc.arc.b2 = given(90);
+    arc.arc.direction = ArcDirection::Clockwise;
+    EXPECT_EQ(contour.append(arc), AppendResult::Contradiction);
+    arc.arc.direction = ArcDirection::CounterClockwise;
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    auto outgoing = contour;
+    Element line;
+    line.kind = ElementKind::Line;
+    line.tangentToPrevious = true;
+    line.line.length = given(3);
+    ASSERT_EQ(outgoing.append(line), AppendResult::Ok);
+    EXPECT_EQ(outgoing.statusOf(3), SolveStatus::Solved);
+    EXPECT_NEAR(outgoing.block(3).x.value, 10, 1e-8);
+    EXPECT_NEAR(outgoing.block(3).z.value, -5, 1e-8);
+    arc.arc.i = given(13);
+    EXPECT_EQ(contour.append(arc), AppendResult::Contradiction);
+    arc.arc.direction = ArcDirection::Clockwise;
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);
+    EXPECT_NEAR(contour.block(3).z.value, -5, 1e-8);
+    EXPECT_NEAR(contour.block(3).x.value, 13, 1e-8);
+}
+
+TEST(Contour, TangentLineRejectsKinkReversalAndMissingPredecessor) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0, 0)), AppendResult::Ok);
+    Element next = lineToEnd(1, 1);
+    next.tangentToPrevious = true;
+    EXPECT_EQ(contour.append(next), AppendResult::Contradiction);
+    ASSERT_EQ(contour.append(lineToEnd(2, 0)), AppendResult::Ok);
+    EXPECT_EQ(contour.append(next), AppendResult::Contradiction);
+    next.z = given(0);
+    EXPECT_EQ(contour.append(next), AppendResult::Contradiction);
+    EXPECT_EQ(contour.size(), 2u);
+    next.x = given(3);
+    ASSERT_EQ(contour.append(next), AppendResult::Ok);
+}
+
+TEST(Contour, TangentArcDiameterEightHasTwoDirectedEnds) {
+    Contour c;
+    ASSERT_EQ(c.append(point(5, 0)), AppendResult::Ok);
+    ASSERT_EQ(c.append(lineToEnd(5, -10)), AppendResult::Ok);
+    Element arc;
+    arc.kind = ElementKind::Arc;
+    arc.tangentToPrevious = true;
+    arc.radius = given(5);
+    arc.x = given(4);
+    arc.arc.direction = ArcDirection::CounterClockwise;
+    ASSERT_EQ(c.append(arc), AppendResult::Ok);
+    ASSERT_EQ(c.statusOf(2), SolveStatus::Multiple);
+    ASSERT_EQ(c.alternativeCount(2), 2u);
+    EXPECT_NEAR(c.block(2).arc.i.value, 0, 1e-9);
+    EXPECT_NEAR(c.block(2).arc.k.value, -10, 1e-9);
+    for (std::size_t i = 0; i < 2; ++i) {
+        auto branch = c;
+        ASSERT_TRUE(branch.resolveAlternative(2, Variant{i}));
+        EXPECT_NEAR(branch.block(2).z.value, i == 0 ? -13 : -7, 1e-9);
+        EXPECT_EQ(branch.block(2).z.state, FieldState::Computed);
+        EXPECT_EQ(branch.block(2).x.state, FieldState::Given);
+    }
 }

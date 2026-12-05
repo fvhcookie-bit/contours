@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Макет Android-интерфейса — калькулятор токарных контуров</title>
+<style>
+/* ============================================================
+   Макет по ТЗ docs/UI_DESIGN_BRIEF.md
+   Проверочный артефакт для последующей реализации в XAML.
+   Палитра, размеры и типографика — см. экран «Спецификация».
+   ============================================================ */
+:root{
+  --bg-window:#ECECEC;
+  --bg-panel:#FFFFFF;
+  --bg-column:#F7F7F7;
+  --border:#BFBFBF;
+  --border-strong:#9E9E9E;
+  --text:#1A1A1A;
+  --text-dim:#595959;
+  --accent:#0B5CAD;
+  --accent-press:#0A4F94;
+  --sel-bg:#DCE9F9;
+  --ok:#1B7A33;        --ok-bg:#E3F2E6;
+  --multi:#8A6100;     --multi-bg:#FFF2CE;
+  --under:#1A5FB4;     --under-bg:#E4EDFB;
+  --contra:#B3261E;    --contra-bg:#FBE4E2;
+  --computed-bg:#E6E6E6;
+  --computed-text:#595959;
+  --dark-bg:#1E1E1E;
+  --dark-text:#D4D4D4;
+  --font-ui:"Segoe UI", Arial, sans-serif;
+  --font-mono:Consolas, "Courier New", monospace;
+}
+*{box-sizing:border-box; margin:0; padding:0;}
+body{
+  font-family:var(--font-ui);
+  background:#585858;
+  color:var(--text);
+  padding-bottom:64px;
+}
+
+/* ---------- Служебная панель просмотра (не часть дизайна) ---------- */
+.reviewbar{
+  position:sticky; top:0; z-index:100;
+  background:#333333; color:#EEEEEE;
+  padding:10px 16px;
+  font-size:13px;
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+  border-bottom:2px solid #000000;
+}
+.reviewbar .rb-title{font-weight:600; margin-right:8px; color:#BBBBBB;}
+.reviewbar button{
+  font-family:var(--font-ui); font-size:13px;
+  background:#4A4A4A; color:#EEEEEE;
+  border:1px solid #666666;
+  padding:6px 12px; cursor:pointer;
+}
+.reviewbar button:hover{background:#5A5A5A;}
+.reviewbar button.active{background:#DDDDDD; color:#111111; border-color:#DDDDDD; font-weight:600;}
+.review-note{
+  max-width:1200px; margin:16px auto 0; padding:0 16px;
+  color:#DDDDDD; font-size:13px; line-height:1.5;
+}
+.review-note b{color:#FFFFFF;}
+.review-note ul{margin:4px 0 0 20px;}
+
+/* ---------- Рамка окна Windows ---------- */
+.view{display:none; max-width:1200px; margin:12px auto 0; padding:0 16px;}
+.view.active{display:block;}
+.window{
+  background:var(--bg-window);
+  border:1px solid #7A7A7A;
+  box-shadow:0 4px 18px rgba(0,0,0,.45);
+}
+.titlebar{
+  background:#F5F5F5;
+  border-bottom:1px solid var(--border-strong);
+  padding:7px 12px;
+  font-size:13px;
+  display:flex; justify-content:space-between; align-items:center;
+}
+.titlebar .win-controls{color:#666666; letter-spacing:6px; font-size:12px;}
+
+/* ---------- Вкладки ---------- */
+.tabstrip{
+  display:flex; gap:2px;
+  padding:6px 8px 0 8px;
+  background:var(--bg-window);
+}
+.tab{
+  font-size:13px;
+  padding:7px 18px;
+  background:#DDDDDD;
+  border:1px solid var(--border-strong);
+  border-bottom:none;
+  color:var(--text-dim);
+}
+.tab.active{
+  background:var(--bg-panel);
+  color:var(--text);
+  font-weight:600;
+  position:relative; top:1px;
+}
+
+/* ---------- Рабочая область: две колонки ---------- */
+.workspace{
+  background:var(--bg-panel);
+  border-top:1px solid var(--border-strong);
+  display:flex;
+  min-height:620px;
+}
+.col-left{
+  width:40%;
+  border-right:1px solid var(--border-strong);
+  background:var(--bg-column);
+  display:flex; flex-direction:column;
+}
+.col-right{
+  width:60%;
+  padding:16px;
+}
+
+/* ---------- Таблица блоков ---------- */
+.blocks-wrap{flex:1; overflow:auto;}
+table.blocks{width:100%; border-collapse:collapse; font-size:13px;}
+table.blocks th{
+  background:#E2E2E2;
+  border:1px solid #C8C8C8;
+  text-align:left;
+  padding:6px 8px;
+  font-weight:600;
+  position:sticky; top:0;
+}
+table.blocks td{
+  border:1px solid #D4D4D4;
+  padding:0 8px;
+  height:38px;
+  font-variant-numeric:tabular-nums;
+  background:#FFFFFF;
+}
+table.blocks tr.selected td{background:var(--sel-bg); border-top:2px solid var(--accent); border-bottom:2px solid var(--accent);}
+table.blocks td.num{text-align:right; font-family:var(--font-mono); font-size:13px;}
+table.blocks td.dim{color:var(--text-dim);}
+.empty-hint{padding:24px 16px; color:var(--text-dim); font-size:13px; line-height:1.5;}
+
+/* Бейдж статуса: слово + цвет */
+.badge{display:inline-block; padding:2px 8px; font-size:12px; font-weight:600; border:1px solid transparent;}
+.badge.ok{color:var(--ok); background:var(--ok-bg); border-color:#B9DCC2;}
+.badge.multi{color:var(--multi); background:var(--multi-bg); border-color:#E3C878;}
+.badge.under{color:var(--under); background:var(--under-bg); border-color:#B4CCF0;}
+.badge.contra{color:var(--contra); background:var(--contra-bg); border-color:#ECB3AE;}
+
+.left-footer{
+  padding:12px;
+  border-top:1px solid var(--border);
+}
+
+/* ---------- Кнопки ---------- */
+.btn{
+  font-family:var(--font-ui);
+  font-size:14px;
+  padding:0 16px;
+  height:36px;
+  background:#F6F6F6;
+  border:1px solid var(--border-strong);
+  color:var(--text);
+  cursor:default;
+}
+.btn.primary{background:var(--accent); border-color:var(--accent-press); color:#FFFFFF; font-weight:600;}
+.btn:disabled{background:#EFEFEF; color:#9A9A9A; border-color:#D0D0D0;}
+
+/* ---------- Панель ввода ---------- */
+.panel-title{font-size:15px; font-weight:600; margin-bottom:12px;}
+.group{
+  border:1px solid var(--border);
+  background:#FCFCFC;
+  padding:12px;
+  margin-bottom:12px;
+}
+.group-title{
+  font-size:13px; font-weight:600; color:var(--text-dim);
+  margin-bottom:10px;
+}
+
+/* Переключатель типа блока */
+.typeselect{display:flex; flex-wrap:wrap; gap:0;}
+.typeselect .tbtn{
+  font-size:13px;
+  padding:0 14px; height:34px;
+  background:#F0F0F0;
+  border:1px solid var(--border-strong);
+  margin-right:-1px;
+  color:var(--text);
+}
+.typeselect .tbtn.active{background:var(--accent); color:#FFFFFF; border-color:var(--accent-press); font-weight:600; position:relative;}
+.typeselect .tbtn:disabled{background:#EFEFEF; color:#ABABAB; border-color:#D5D5D5;}
+.type-hint{font-size:12px; color:var(--text-dim); margin-top:6px;}
+
+/* Легенда задано/вычислено */
+.legend{display:flex; gap:20px; font-size:12px; color:var(--text-dim); margin-bottom:12px; align-items:center;}
+.legend .chip{display:inline-block; width:26px; height:14px; border:1px solid var(--border-strong); vertical-align:-2px; margin-right:6px;}
+.legend .chip.given{background:#FFFFFF;}
+.legend .chip.computed{background:var(--computed-bg);}
+
+/* Поля ввода */
+.fields{display:flex; flex-wrap:wrap; gap:12px 16px;}
+.field label{display:block; font-size:13px; margin-bottom:4px; color:var(--text);}
+.field input{
+  width:130px; height:36px;
+  font-family:var(--font-ui); font-size:16px;
+  padding:0 8px;
+  font-variant-numeric:tabular-nums;
+  border:1px solid var(--border-strong);
+  background:#FFFFFF; color:var(--text);
+}
+.field input.computed{
+  background:var(--computed-bg); color:var(--computed-text);
+  border-color:#C4C4C4;
+}
+.field input:disabled{background:#EFEFEF; color:#ABABAB; border-color:#D5D5D5;}
+.field .sub{font-size:11px; color:var(--text-dim); margin-top:3px;}
+.field.wide input{width:180px;}
+.gms{display:flex; gap:4px;}
+.gms input{width:56px !important;}
+.gms span{align-self:center; font-size:13px; color:var(--text-dim);}
+
+/* Переключатель формата угла */
+.anglefmt{display:inline-flex; margin-left:10px; vertical-align:1px;}
+.anglefmt .af{
+  font-size:11px; padding:2px 8px;
+  background:#F0F0F0; border:1px solid var(--border-strong);
+  margin-right:-1px; color:var(--text-dim);
+}
+.anglefmt .af.active{background:#D8D8D8; color:var(--text); font-weight:600;}
+
+/* Ряд: кнопка + исход операции */
+.action-row{display:flex; gap:16px; align-items:flex-start; margin-top:4px;}
+.outcome{
+  flex:1;
+  border:1px solid var(--border);
+  border-left:4px solid var(--under);
+  background:#F4F8FD;
+  padding:10px 12px;
+  font-size:14px;
+  line-height:1.45;
+  min-height:56px;
+}
+.outcome.warn{border-left-color:var(--multi); background:#FFFaf0;}
+.outcome.err{border-left-color:var(--contra); background:#FDF5F4;}
+.outcome .outcome-title{font-weight:600; font-size:12px; color:var(--text-dim); text-transform:uppercase; letter-spacing:.4px; margin-bottom:3px;}
+
+.hotkeys{font-size:12px; color:var(--text-dim); margin-top:12px; line-height:1.6;}
+
+/* ---------- Панель выбора из двух решений ---------- */
+.multi-box{
+  border:2px solid var(--multi);
+  background:#FFFBEF;
+  padding:12px;
+  margin-bottom:12px;
+}
+.multi-box .mb-title{font-size:14px; font-weight:600; color:var(--multi); margin-bottom:10px;}
+.multi-options{display:flex; gap:12px;}
+.multi-options .opt{
+  flex:1;
+  border:1px solid var(--border-strong);
+  background:#FFFFFF;
+  padding:10px 12px;
+  text-align:left;
+  cursor:default;
+}
+.multi-options .opt .opt-label{font-size:12px; color:var(--text-dim); margin-bottom:4px;}
+.multi-options .opt .opt-coords{font-family:var(--font-mono); font-size:17px; font-weight:600;}
+.multi-options .opt.first{border:2px solid var(--accent);}
+.multi-box .mb-esc{font-size:12px; color:var(--text-dim); margin-top:8px;}
+
+/* ---------- Вкладка «Вывод» ---------- */
+.output-wrap{
+  background:var(--bg-panel);
+  border-top:1px solid var(--border-strong);
+  padding:16px;
+  min-height:620px;
+}
+.output-head{font-size:13px; color:var(--text-dim); margin-bottom:10px;}
+.listing{
+  background:var(--dark-bg);
+  color:var(--dark-text);
+  font-family:var(--font-mono);
+  font-size:15px;
+  line-height:1.9;
+  padding:16px 20px;
+  white-space:pre;
+  overflow:auto;
+  border:1px solid #000000;
+}
+.listing .skipped{color:#8A8A8A;}
+
+/* ---------- Спецификация ---------- */
+.spec-wrap{
+  background:var(--bg-panel);
+  border-top:1px solid var(--border-strong);
+  padding:20px 24px;
+  min-height:620px;
+  font-size:14px;
+}
+.spec-wrap h2{font-size:16px; margin:20px 0 10px;}
+.spec-wrap h2:first-child{margin-top:0;}
+.swatches{display:flex; flex-wrap:wrap; gap:12px;}
+.swatch{width:180px; border:1px solid var(--border); font-size:12px;}
+.swatch .color{height:44px;}
+.swatch .meta{padding:6px 8px; line-height:1.5;}
+.swatch .meta code{font-family:var(--font-mono);}
+table.spec{border-collapse:collapse; font-size:13px; margin-bottom:8px;}
+table.spec th, table.spec td{border:1px solid #C8C8C8; padding:6px 12px; text-align:left;}
+table.spec th{background:#E2E2E2;}
+.spacing-demo{display:flex; gap:16px; align-items:flex-end;}
+.spacing-demo .box{background:#C9DDF3; border:1px solid var(--accent);}
+.spacing-demo .cap{font-size:12px; color:var(--text-dim); text-align:center; margin-top:4px;}
+
+/* ---------- Android-макеты: 1 CSS px = 1 dp при просмотре на телефоне ---------- */
+.phone-row{display:flex; gap:32px; flex-wrap:wrap; justify-content:center;}
+.phone{border:5px solid #222222; background:#000000;}
+.ascreen{
+  width:393px; height:894px;
+  background:#FFFFFF;
+  display:flex; flex-direction:column;
+  overflow:hidden;
+}
+.a-sysbar{height:24px; background:#000000; color:#FFFFFF; font-size:12px; display:flex; justify-content:space-between; align-items:center; padding:0 10px;}
+.a-tabs{display:flex; height:44px; flex:0 0 auto;}
+.a-tabs .at{flex:1; text-align:center; line-height:44px; font-size:14px; color:var(--text-dim); background:#F0F0F0; border-bottom:1px solid var(--border-strong);}
+.a-tabs .at.active{background:#FFFFFF; font-weight:600; color:var(--text); border-bottom:3px solid var(--accent); line-height:41px;}
+.a-chips{display:flex; gap:8px; padding:6px 8px; overflow-x:auto; background:#FFFFFF; border-bottom:1px solid var(--border); align-items:center; flex:0 0 auto;}
+.a-chip{min-width:48px; width:48px; height:48px; border:3px solid; background:#FFFFFF; font-size:16px; font-weight:600; display:flex; align-items:center; justify-content:center; flex:0 0 auto; color:var(--text);}
+.a-chip.ok{border-color:var(--ok);}
+.a-chip.multi{border-color:var(--multi);}
+.a-chip.under{border-color:var(--under);}
+.a-chip.contra{border-color:var(--contra);}
+.a-chip.sel{box-shadow:inset 0 0 0 2px #FFFFFF, inset 0 0 0 4px currentColor; }
+.a-chip.contra.sel{color:var(--contra);}
+.a-draw{flex:1; background:#FAFAFA; min-height:0;}
+.a-status{padding:8px 12px; font-size:14px; border-top:1px solid var(--border); min-height:38px; flex:0 0 auto; line-height:1.4;}
+.a-bottom{padding:10px 12px; display:flex; gap:10px; flex:0 0 auto;}
+.a-btn{height:56px; font-size:16px; font-weight:600; border:1px solid var(--border-strong); background:#F6F6F6; font-family:var(--font-ui); color:var(--text);}
+.a-btn.primary{background:var(--accent); color:#FFFFFF; border-color:var(--accent-press);}
+.a-types{display:flex; gap:6px; padding:8px; border-bottom:1px solid var(--border); flex:0 0 auto;}
+.a-types .att{flex:1; height:44px; font-size:13px; background:#F0F0F0; border:1px solid var(--border-strong); font-family:var(--font-ui); color:var(--text);}
+.a-types .att.active{background:var(--accent); color:#FFFFFF; font-weight:600; border-color:var(--accent-press);}
+.a-types .att:disabled{background:#EFEFEF; color:#ABABAB; border-color:#D5D5D5;}
+.a-form{flex:1; overflow-y:auto; padding:12px; min-height:0;}
+.a-field{margin-bottom:14px;}
+.a-field label{display:block; font-size:14px; margin-bottom:4px;}
+.a-field input{width:100%; height:56px; font-size:18px; padding:0 12px; border:1px solid var(--border-strong); font-variant-numeric:tabular-nums; font-family:var(--font-ui); color:var(--text); background:#FFFFFF;}
+.a-field input.computed{background:var(--computed-bg); color:var(--computed-text); border-color:#C4C4C4;}
+.a-field input:disabled{background:#EFEFEF; color:#ABABAB; border-color:#D5D5D5;}
+.a-field .sub{font-size:12px; color:var(--text-dim); margin-top:3px;}
+.a-outcome{border:1px solid var(--border); border-left:4px solid var(--under); background:#F4F8FD; padding:8px 10px; font-size:14px; line-height:1.4; margin:0 12px; flex:0 0 auto;}
+.a-legend{display:flex; gap:16px; font-size:12px; color:var(--text-dim); margin-bottom:12px; align-items:center;}
+.a-legend .chip{display:inline-block; width:24px; height:13px; border:1px solid var(--border-strong); vertical-align:-2px; margin-right:5px;}
+.a-legend .chip.given{background:#FFFFFF;}
+.a-legend .chip.computed{background:var(--computed-bg);}
+
+/* Баннер исхода, экран выбора решения, макет клавиатуры (Android) */
+.a-banner{margin:8px 12px 0; padding:10px 12px; font-size:14px; font-weight:600; line-height:1.4; border:1px solid var(--contra); border-left:4px solid var(--contra); background:var(--contra-bg); color:var(--contra); flex:0 0 auto;}
+.a-option{margin:0 12px 12px; border:2px solid var(--accent); background:#FFFFFF; padding:12px; flex:0 0 auto;}
+.a-option .opt-label{font-size:13px; color:var(--text-dim); margin-bottom:4px;}
+.a-option .opt-coords{font-family:var(--font-mono); font-size:19px; font-weight:600; font-variant-numeric:tabular-nums;}
+.a-option.less{border-color:var(--border-strong);}
+.a-spacer{flex:1; min-height:0;}
+.a-keyboard{flex:0 0 auto; background:#E4E4E4; border-top:1px solid var(--border-strong); padding:6px; display:flex; flex-direction:column; gap:5px;}
+.a-krow{display:flex; gap:5px; justify-content:center;}
+.a-key{flex:1; max-width:64px; height:42px; background:#FFFFFF; border:1px solid #B5B5B5; display:flex; align-items:center; justify-content:center; font-size:16px; color:var(--text); font-family:var(--font-ui);}
+</style>
+</head>
+<body>
+
+<div class="reviewbar">
+  <span class="rb-title">Android-макет, состояния:</span>
+  <button data-view="v8" class="active">1. Контур</button>
+  <button data-view="v9">2. Ввод</button>
+  <button data-view="v10">3. Два решения</button>
+  <button data-view="v11">4. Противоречие</button>
+</div>
+
+<!-- ==================== Состояние 1: пустой контур ==================== -->
+<div class="view" id="v8">
+  <div class="review-note">
+    <b>Состояние 8 — Android, режим «простой»: контур занимает почти весь экран.</b><br>
+    Рамка нарисована в логических единицах dp: <b>откройте этот файл на своём телефоне — размеры будут натуральными</b>.
+    Принято: экран 1080×2460, 6,79″ → плотность 440 dpi, ширина 393 dp.
+    Что проверяем:
+    <ul>
+      <li>чертёжу оставлено ~75 % высоты экрана; сверху — только вкладки и лента плашек, снизу — строка состояния и кнопка;</li>
+      <li>плашки блоков 48×48 dp ≈ 7×7 мм: номер + цветная рамка статуса; блок 6 «противоречие» на чертеже не рисуется, но на ленте виден;</li>
+      <li>слово-статус — в строке состояния под чертежом (выбранный/последний блок);</li>
+      <li>кнопка «Добавить блок» 56 dp ≈ 8 мм высотой.</li>
+    </ul>
+    Предложения к обсуждению (не утверждено): сетка 10 мм, зеркальная половина профиля светлым. Номера блоков на чертеже убраны (замечание владельца) — обсуждается как отключаемая настройка.
+  </div>
+  <div class="phone-row">
+    <div class="phone">
+      <div class="ascreen">
+        <div class="a-sysbar"><span>12:00</span><span>LTE ▮▮▮ 87%</span></div>
+        <div class="a-tabs">
+          <div class="at active">Контур</div>
+          <div class="at">Вывод</div>
+        </div>
+        <div class="a-chips">
+          <div class="a-chip ok">1</div>
+          <div class="a-chip ok">2</div>
+          <div class="a-chip ok">3</div>
+          <div class="a-chip multi">4</div>
+          <div class="a-chip under">5</div>
+          <div class="a-chip contra sel">6</div>
+        </div>
+        <div class="a-draw">
+          <svg viewBox="0 0 393 640" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+            <g stroke="#EBEBEB" stroke-width="1">
+              <line x1="30" y1="10" x2="30" y2="630"/><line x1="90" y1="10" x2="90" y2="630"/>
+              <line x1="150" y1="10" x2="150" y2="630"/><line x1="210" y1="10" x2="210" y2="630"/>
+              <line x1="270" y1="10" x2="270" y2="630"/><line x1="330" y1="10" x2="330" y2="630"/>
+              <line x1="390" y1="10" x2="390" y2="630"/>
+              <line x1="10" y1="20" x2="390" y2="20"/><line x1="10" y1="80" x2="390" y2="80"/>
+              <line x1="10" y1="140" x2="390" y2="140"/><line x1="10" y1="200" x2="390" y2="200"/>
+              <line x1="10" y1="260" x2="390" y2="260"/><line x1="10" y1="380" x2="390" y2="380"/>
+              <line x1="10" y1="440" x2="390" y2="440"/><line x1="10" y1="500" x2="390" y2="500"/>
+              <line x1="10" y1="560" x2="390" y2="560"/><line x1="10" y1="620" x2="390" y2="620"/>
+            </g>
+            <line x1="10" y1="320" x2="385" y2="320" stroke="#888888" stroke-width="1" stroke-dasharray="14 4 3 4"/>
+            <text x="384" y="312" font-size="12" fill="#888888" text-anchor="end">Z</text>
+            <path d="M30 320 L30 440 L210 440 L240 470 A60 60 0 0 0 360 470" fill="none" stroke="#B9C8D8" stroke-width="2"/>
+            <path d="M30 320 L30 200 L210 200 L240 170 A60 60 0 0 1 360 170" fill="none" stroke="#1A1A1A" stroke-width="3"/>
+          </svg>
+        </div>
+        <div class="a-status"><span style="color:var(--contra); font-weight:600">Блок 6: противоречие</span> — не рисуется и не попадает в вывод</div>
+        <div class="a-bottom">
+          <button class="a-btn primary" style="flex:1">Добавить блок</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== Состояние 9: Android, ввод блока ==================== -->
+<div class="view" id="v9">
+  <div class="review-note">
+    <b>Состояние 9 — Android, экран ввода блока.</b> Что проверяем:
+    <ul>
+      <li>экран ввода полностью закрывает контур; лента блоков заменена выбором типа блока;</li>
+      <li>поля высотой 56 dp, подписи 14 sp, цифры 18 sp — цель для пальца в перчатке;</li>
+      <li>живой предпросмотр: X и a1 заданы (белые), Z и длина вычислены (серые), a2 недоступен (задан a1);</li>
+      <li>заголовок «Блок №7» — номер вводимого блока всегда виден;</li>
+      <li>X и Z — на одной строке, одного уровня;</li>
+      <li>«Принять блок» справа — под большой палец правши (порядок зеркалится настройкой «ведущая рука»); «Готово» — осознанное действие;</li>
+      <li>при нормальном решении исход не показывается — видны серые вычисленные поля; при проблемах сверху появляется баннер (состояние 11) в зарезервированном слоте, поля не двигаются;</li>
+      <li>с появлением клавиатуры вверх над ней поднимаются только кнопки «Принять блок» и «Готово» (состояние 11 показывает это с макетом клавиатуры); форма типовых блоков помещается без прокрутки, компоновка не скачет.</li>
+    </ul>
+  </div>
+  <div class="phone-row">
+    <div class="phone">
+      <div class="ascreen">
+        <div class="a-sysbar"><span>12:00</span><span>LTE ▮▮▮ 87%</span></div>
+        <div class="a-types">
+          <button class="att active">Линия</button>
+          <button class="att">Гориз.</button>
+          <button class="att">Вертик.</button>
+          <button class="att">Дуга</button>
+        </div>
+        <div style="padding:10px 12px 2px; font-size:16px; font-weight:600; flex:0 0 auto;">Блок №7</div>
+        <div class="a-form">
+          <div style="display:flex; gap:12px;">
+            <div class="a-field" style="flex:1;"><label>X, мм (диаметр)</label><input value="50">
+              <div class="sub">++5 / --2 / =</div></div>
+            <div class="a-field" style="flex:1;"><label>Z</label><input class="computed" value="-35.000" readonly>
+              <div class="sub">вычислено из X и a1</div></div>
+          </div>
+          <div class="a-field"><label>Длина, мм</label><input class="computed" value="7.071" readonly></div>
+          <div class="a-field"><label>a1 — угол от оси Z, °</label><input value="45"></div>
+          <div class="a-field"><label>a2 — от направления предыдущего, °</label><input value="" disabled>
+            <div class="sub">недоступно: задан угол a1</div></div>
+        </div>
+        <div class="a-bottom">
+          <button class="a-btn" style="flex:1">Готово</button>
+          <button class="a-btn primary" style="flex:2">Принять блок</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== Состояние 10: Android, несколько решений ==================== -->
+<div class="view" id="v10">
+  <div class="review-note">
+    <b>Состояние 10 — Android, выбор из двух решений.</b> Что проверяем:
+    <ul>
+      <li>экран полностью заменяет окно ввода — не панель поверх, а замена;</li>
+      <li>верхний вариант — вероятный (монотонное направление оси Z), нижний — менее вероятный;</li>
+      <li>«Отмена» возвращает в меню ввода без потери введённых значений;</li>
+      <li>клавиатура не скрывается при переходе — ничего не прыгает (снизу показан макет клавиатуры).</li>
+    </ul>
+  </div>
+  <div class="phone-row">
+    <div class="phone">
+      <div class="ascreen">
+        <div class="a-sysbar"><span>12:00</span><span>LTE ▮▮▮ 87%</span></div>
+        <div style="padding:12px; font-size:16px; font-weight:600; flex:0 0 auto;">Блок №7 — линия</div>
+        <div style="padding:0 12px 10px; font-size:14px; color:var(--text-dim); flex:0 0 auto;">Геометрия даёт два решения. Выберите вариант:</div>
+        <div class="a-option">
+          <div class="opt-label">Вариант 1 — вероятный</div>
+          <div class="opt-coords">X50.000&nbsp;&nbsp;Z-38.660</div>
+        </div>
+        <div class="a-option less">
+          <div class="opt-label">Вариант 2 — менее вероятный</div>
+          <div class="opt-coords">X50.000&nbsp;&nbsp;Z-21.340</div>
+        </div>
+        <div class="a-spacer"></div>
+        <div class="a-bottom">
+          <button class="a-btn" style="flex:1">Отмена</button>
+        </div>
+        <div class="a-keyboard">
+          <div class="a-krow"><div class="a-key">1</div><div class="a-key">2</div><div class="a-key">3</div><div class="a-key">+</div></div>
+          <div class="a-krow"><div class="a-key">4</div><div class="a-key">5</div><div class="a-key">6</div><div class="a-key">−</div></div>
+          <div class="a-krow"><div class="a-key">7</div><div class="a-key">8</div><div class="a-key">9</div><div class="a-key">.</div></div>
+          <div class="a-krow"><div class="a-key">0</div><div class="a-key">++</div><div class="a-key">--</div><div class="a-key">⌫</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== Состояние 11: Android, баннер при противоречии ==================== -->
+<div class="view" id="v11">
+  <div class="review-note">
+    <b>Состояние 11 — Android, исход операции при проблемах.</b> Что проверяем:
+    <ul>
+      <li>баннер появляется вверху только когда решения нет или противоречие; при нормальном решении его нет (состояние 9);</li>
+      <li>баннер занимает зарезервированный слот над формой — поля не перекрываются и не сдвигаются;</li>
+      <li>при открытой клавиатуре вверх поднимаются только кнопки «Принять блок» и «Готово» (снизу — макет клавиатуры);</li>
+      <li>«Принять блок» доступна — блок с противоречием можно внести в контур: он виден в статусе и не попадает в вывод.</li>
+    </ul>
+  </div>
+  <div class="phone-row">
+    <div class="phone">
+      <div class="ascreen">
+        <div class="a-sysbar"><span>12:00</span><span>LTE ▮▮▮ 87%</span></div>
+        <div class="a-types">
+          <button class="att active">Линия</button>
+          <button class="att">Гориз.</button>
+          <button class="att">Вертик.</button>
+          <button class="att">Дуга</button>
+        </div>
+        <div class="a-banner">Противоречие: заданные X, Z и длина не сходятся</div>
+        <div style="padding:10px 12px 2px; font-size:16px; font-weight:600; flex:0 0 auto;">Блок №7</div>
+        <div class="a-form">
+          <div style="display:flex; gap:12px;">
+            <div class="a-field" style="flex:1;"><label>X, мм (диаметр)</label><input value="50"></div>
+            <div class="a-field" style="flex:1;"><label>Z</label><input value="-55"></div>
+          </div>
+          <div class="a-field"><label>Длина, мм</label><input value="25">
+            <div class="sub">от предыдущей точки — 20.000; с заданной длиной не сходится</div></div>
+          <div class="a-field"><label>a1 — угол от оси Z, °</label><input value=""></div>
+        </div>
+        <div class="a-bottom">
+          <button class="a-btn" style="flex:1">Готово</button>
+          <button class="a-btn primary" style="flex:2">Принять блок</button>
+        </div>
+        <div class="a-keyboard">
+          <div class="a-krow"><div class="a-key">1</div><div class="a-key">2</div><div class="a-key">3</div><div class="a-key">+</div></div>
+          <div class="a-krow"><div class="a-key">4</div><div class="a-key">5</div><div class="a-key">6</div><div class="a-key">−</div></div>
+          <div class="a-krow"><div class="a-key">7</div><div class="a-key">8</div><div class="a-key">9</div><div class="a-key">.</div></div>
+          <div class="a-krow"><div class="a-key">0</div><div class="a-key">++</div><div class="a-key">--</div><div class="a-key">⌫</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function activate(id){
+  if(!document.getElementById(id)) return;
+  document.querySelectorAll('.reviewbar button').forEach(function(b){ b.classList.toggle('active', b.dataset.view===id); });
+  document.querySelectorAll('.view').forEach(function(v){ v.classList.toggle('active', v.id===id); });
+}
+document.querySelectorAll('.reviewbar button').forEach(function(btn){
+  btn.addEventListener('click', function(){ activate(btn.dataset.view); });
+});
+var m = location.hash.match(/^#(v\d+)(-bare)?$/);
+if(m){
+  if(m[2]){
+    document.querySelector('.reviewbar').style.display='none';
+    document.querySelectorAll('.review-note').forEach(function(n){ n.style.display='none'; });
+    document.body.style.background='#FFFFFF';
+    document.body.style.padding='16px';
+  }
+  activate(m[1]);
+}
+</script>
+</body>
+</html>

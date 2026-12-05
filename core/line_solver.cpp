@@ -1,6 +1,7 @@
 // Решатель линии на единой модели блока (D-020, D-021).
 #include "line_solver.h"
 
+#include <array>
 #include <cmath>
 
 namespace contour {
@@ -25,31 +26,6 @@ bool lineAngle(const Element &block, const LineContext &context, double &out) {
     return false;
 }
 
-bool contradictsEndpoint(const Element &block, const LineContext &context) {
-    if (!block.line.length.hasValue()) {
-        return false;
-    }
-
-    double angleRad = 0.0;
-    if (!lineAngle(block, context, angleRad)) {
-        return false;
-    }
-
-    if (block.x.hasValue() || block.z.hasValue()) {
-        const double dx = block.line.length.value * std::sin(angleRad);
-        const double dz = block.line.length.value * std::cos(angleRad);
-        const double endX = context.start.x + dx;
-        const double endZ = context.start.z + dz;
-        if (block.x.hasValue() && !nearlyEqual(endX, block.x.value)) {
-            return true;
-        }
-        if (block.z.hasValue() && !nearlyEqual(endZ, block.z.value)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 }  // namespace
 
 SolveResult solveLine(const Element &block, const LineContext &context) {
@@ -68,23 +44,8 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
         return result;
     }
 
-    // Противоречие проверяется первым: длина и угол не сходятся с P2.
-    if (contradictsEndpoint(block, context)) {
-        result.status = SolveStatus::Contradiction;
-        return result;
-    }
-
-    // Задана конечная точка — решено сразу.
-    if (hasX && hasZ) {
-        result.status = SolveStatus::Solved;
-        result.end = Point{block.x.value, block.z.value};
-        return result;
-    }
-
-    // Заданы длина и угол — конечная точка вычисляется однозначно.
-    // Н5 (аудит 2026-11-22): длина ≤ 0 недопустима и здесь — направление
-    // задаётся углом, «идти в обратную сторону» выражается углом 180°
-    // (согласовано с tailItemOf и веткой «длина + координата»).
+    // Длина + угол задают отрезок на прямой обоих направлений. Координаты
+    // P2, если заданы, фильтруют два возможных конца.
     if (hasLength && hasAngle) {
         if (block.line.length.value <= 0.0) {
             result.status = SolveStatus::Contradiction;
@@ -94,8 +55,29 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
         lineAngle(block, context, angleRad);
         const double dx = block.line.length.value * std::sin(angleRad);
         const double dz = block.line.length.value * std::cos(angleRad);
+        const std::array<Point, 2> candidates = {Point{context.start.x + dx, context.start.z + dz},
+                                                 {context.start.x - dx, context.start.z - dz}};
+        for (const Point &candidate : candidates) {
+            if ((!hasX || nearlyEqual(candidate.x, block.x.value)) &&
+                (!hasZ || nearlyEqual(candidate.z, block.z.value))) {
+                result.solutions.push_back(candidate);
+            }
+        }
+        if (result.solutions.empty()) {
+            result.status = SolveStatus::Contradiction;
+        } else if (result.solutions.size() == 1) {
+            result.status = SolveStatus::Solved;
+            result.end = result.solutions.front();
+        } else {
+            result.status = SolveStatus::Multiple;
+        }
+        return result;
+    }
+
+    // Задана конечная точка — решено сразу.
+    if (hasX && hasZ) {
         result.status = SolveStatus::Solved;
-        result.end = Point{context.start.x + dx, context.start.z + dz};
+        result.end = Point{block.x.value, block.z.value};
         return result;
     }
 

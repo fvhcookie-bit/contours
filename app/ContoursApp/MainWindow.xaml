@@ -1,28 +1,92 @@
-<Window x:Class="ContoursApp.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Contours — калькулятор контура" Height="700" Width="1000">
-    <TabControl>
+<Window xmlns:local="clr-namespace:ContoursApp" MinWidth="800" MinHeight="450" x:Class="ContoursApp.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Contours — калькулятор контура" Height="700" Width="1000">
+    <DockPanel>
+        <Menu x:Name="MainMenu" DockPanel.Dock="Top">
+            <MenuItem Header="_Файл">
+                <MenuItem Header="Новый контур" Tag="New" Click="MenuCommand"/>
+                <MenuItem Header="Открыть…" Tag="Open" Click="MenuCommand"/>
+                <MenuItem Header="Сохранить" Tag="Save" Click="MenuCommand"/>
+                <MenuItem Header="Сохранить как…" Tag="SaveAs" Click="MenuCommand"/>
+                <MenuItem Header="Выход" Tag="Exit" Click="MenuCommand"/>
+            </MenuItem>
+            <MenuItem Header="_Правка">
+                <MenuItem Header="Изменить блок" Tag="Edit" Click="MenuCommand"/>
+                <MenuItem Header="Удалить блок…" Tag="Delete" Click="MenuCommand"/>
+            </MenuItem>
+            <MenuItem Header="_Вид">
+                <MenuItem Header="Раскрыть / свернуть список" Tag="Expand" Click="MenuCommand"/>
+                <MenuItem Header="Показать весь контур" Tag="Fit" Click="MenuCommand"/>
+            </MenuItem>
+            <MenuItem Header="_Сервис">
+                <MenuItem Header="Настройки…" Tag="Settings" Click="MenuCommand"/>
+            </MenuItem>
+            <MenuItem Header="_Справка">
+                <MenuItem Header="Справка по программе…" Tag="Help" Click="MenuCommand"/>
+                <MenuItem Header="О программе…" Tag="About" Click="MenuCommand"/>
+            </MenuItem>
+        </Menu>
+        <TabControl>
         <TabItem Header="Построение" x:Name="BuildTab">
             <Grid Margin="12">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
-                <DockPanel Grid.Column="0" Margin="0,0,12,0">
-                    <Button DockPanel.Dock="Bottom" Content="Новый контур" Click="Clear_Click" Padding="10,6" Margin="0,8,0,0"/>
-                    <Button DockPanel.Dock="Bottom" x:Name="EditButton" Content="Изменить блок" Click="EditBlock_Click" Padding="10,6" Margin="0,8,0,0"/>
-                    <ListView x:Name="BlocksList" MouseDoubleClick="BlocksList_DoubleClick"><ListView.View><GridView>
-                        <GridViewColumn Header="№" DisplayMemberBinding="{Binding Number}" Width="35"/><GridViewColumn Header="Вид" DisplayMemberBinding="{Binding Kind}" Width="90"/><GridViewColumn Header="Статус" DisplayMemberBinding="{Binding Status}" Width="125"/><GridViewColumn Header="X" DisplayMemberBinding="{Binding X}" Width="90"/><GridViewColumn Header="Z" DisplayMemberBinding="{Binding Z}" Width="90"/>
-                    </GridView></ListView.View></ListView>
+                <Grid.ColumnDefinitions><ColumnDefinition x:Name="RailWidth" Width="72"/><ColumnDefinition Width="*"/><ColumnDefinition Width="290"/></Grid.ColumnDefinitions>
+                <DockPanel Margin="0,0,6,0">
+                    <Button DockPanel.Dock="Top" x:Name="RailToggle" Content="Развернуть" Focusable="False" Click="ToggleRail" Padding="2,6"/>
+                    <Button DockPanel.Dock="Bottom" Content="Припуск блока" ToolTip="Настроить припуск выбранного блока" Click="EditLocalAllowance_Click" Padding="3,6"/>
+                    <Button DockPanel.Dock="Bottom" Content="Новый" ToolTip="Новый контур" Click="Clear_Click" Padding="3,6"/>
+                    <Button DockPanel.Dock="Bottom" Tag="Delete" Content="Удалить" ToolTip="Удалить выбранный блок" Click="MenuCommand" Padding="3,6"/>
+                    <Button DockPanel.Dock="Bottom" x:Name="EditButton" Content="Правка" Click="EditBlock_Click" Padding="3,6"/>
+                    <ListBox x:Name="BlocksList" Focusable="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewMouseLeftButtonDown="BrowseBlock" SelectionChanged="SelectPlotBlock">
+                      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+                        <Setter Property="Focusable" Value="False"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+                          <Border x:Name="frame" Background="White" BorderBrush="Transparent" BorderThickness="1" Margin="1"><ContentPresenter/></Border>
+                          <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="frame" Property="BorderBrush" Value="Black"/></Trigger></ControlTemplate.Triggers>
+                        </ControlTemplate></Setter.Value></Setter>
+                      </Style></ListBox.ItemContainerStyle>
+                      <ListBox.ItemTemplate><DataTemplate><DockPanel ToolTip="{Binding Details}">
+                        <Border Width="4" Background="{Binding Stripe}" DockPanel.Dock="Left"/>
+                        <TextBlock Width="44" FontSize="20" TextAlignment="Center" VerticalAlignment="Center" Text="{Binding Icon}"/>
+                        <TextBlock Margin="3,5" TextWrapping="Wrap" Text="{Binding Details}" Visibility="{Binding DetailVisibility}"/>
+                      </DockPanel></DataTemplate></ListBox.ItemTemplate>
+                    </ListBox>
                 </DockPanel>
-                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                <DockPanel Grid.Column="1" Margin="0,0,10,0">
+                   <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,4,0,0">
+                      <Button Content="−" Tag="0.8" Click="ZoomPlot" Focusable="False" Width="32"/>
+                      <Button Content="+" Tag="1.25" Click="ZoomPlot" Focusable="False" Width="32"/>
+                      <Button Content="Показать весь контур" Tag="0" Click="ZoomPlot" Focusable="False" Padding="6,3"/>
+                   </StackPanel>
+                   <local:ContourPlot x:Name="Plot" ClipToBounds="True"/>
+                </DockPanel>
+                <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <TextBlock Text="Тип блока"/><ComboBox x:Name="KindComboBox" SelectionChanged="Kind_Changed" Margin="0,4,0,10"/>
+                        <CheckBox x:Name="TangentCheck" Content="Касательно к предыдущему" Margin="0,0,0,8"/>
                         <StackPanel x:Name="PointFields"><TextBlock Text="X"/><TextBox x:Name="XTextBox" Margin="0,2,0,6"/><TextBlock Text="Z"/><TextBox x:Name="ZTextBox" Margin="0,2,0,6"/></StackPanel>
-                        <StackPanel x:Name="LineFreeFields" Visibility="Collapsed"><TextBlock Text="X"/><TextBox x:Name="LineXTextBox" Margin="0,2,0,6"/><TextBlock Text="Z"/><TextBox x:Name="LineZTextBox" Margin="0,2,0,6"/><TextBlock Text="Длина"/><TextBox x:Name="LengthTextBox" Margin="0,2,0,6"/><CheckBox x:Name="DmsModeCheckBox" Content="Градусы-минуты-секунды (° ′ ″)" Checked="DmsMode_Changed" Unchecked="DmsMode_Changed" Margin="0,8,0,6"/><StackPanel x:Name="A1DecGroup"><TextBlock Text="a1 (от оси Z)"/><TextBox x:Name="A1TextBox" Margin="0,2,0,6"/></StackPanel><StackPanel x:Name="A1DmsGroup" Visibility="Collapsed"><TextBlock Text="a1 (° ′ ″; знак — в градусах)"/><StackPanel Orientation="Horizontal"><TextBox x:Name="A1DTextBox" Width="56"/><TextBlock Text="°" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A1MTextBox" Width="44"/><TextBlock Text="′" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A1STextBox" Width="44"/><TextBlock Text="″" VerticalAlignment="Center" Margin="3,0,0,0"/></StackPanel></StackPanel><StackPanel x:Name="A2DecGroup"><TextBlock Text="a2 (от предыдущего)"/><TextBox x:Name="A2TextBox" Margin="0,2,0,6"/></StackPanel><StackPanel x:Name="A2DmsGroup" Visibility="Collapsed"><TextBlock Text="a2 (° ′ ″; знак — в градусах)"/><StackPanel Orientation="Horizontal"><TextBox x:Name="A2DTextBox" Width="56"/><TextBlock Text="°" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A2MTextBox" Width="44"/><TextBlock Text="′" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A2STextBox" Width="44"/><TextBlock Text="″" VerticalAlignment="Center" Margin="3,0,0,0"/></StackPanel></StackPanel></StackPanel>
+                        <StackPanel x:Name="LineFreeFields" Visibility="Collapsed"><TextBlock Text="X"/><TextBox x:Name="LineXTextBox" Margin="0,2,0,6"/><TextBlock Text="Z"/><TextBox x:Name="LineZTextBox" Margin="0,2,0,6"/><TextBlock Text="Длина"/><TextBox x:Name="LengthTextBox" Margin="0,2,0,6"/><CheckBox x:Name="DmsModeCheckBox" Content="Градусы-минуты-секунды (° ′ ″)" Checked="DmsMode_Changed" Unchecked="DmsMode_Changed" Margin="0,8,0,6"/><StackPanel x:Name="A1DecGroup"><TextBlock Text="a1 (от оси Z)"/><TextBox x:Name="A1TextBox" Margin="0,2,0,6"/></StackPanel><StackPanel x:Name="A1DmsGroup" Visibility="Collapsed"><TextBlock Text="a1 (° ′ ″; знак — в градусах)"/><StackPanel Orientation="Horizontal"><TextBox x:Name="A1DTextBox" Width="56"/><TextBlock Text="°" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A1MTextBox" Width="44"/><TextBlock Text="′" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A1STextBox" Width="44"/><TextBlock Text="″" VerticalAlignment="Center" Margin="3,0,0,0"/></StackPanel></StackPanel><StackPanel x:Name="A2DecGroup"><TextBlock Text="a2 (от направления предыдущего элемента)"/><TextBox x:Name="A2TextBox" Margin="0,2,0,6"/></StackPanel><StackPanel x:Name="A2DmsGroup" Visibility="Collapsed"><TextBlock Text="a2 (° ′ ″; знак — в градусах)"/><StackPanel Orientation="Horizontal"><TextBox x:Name="A2DTextBox" Width="56"/><TextBlock Text="°" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A2MTextBox" Width="44"/><TextBlock Text="′" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="A2STextBox" Width="44"/><TextBlock Text="″" VerticalAlignment="Center" Margin="3,0,0,0"/></StackPanel></StackPanel></StackPanel>
                         <StackPanel x:Name="LineHFields" Visibility="Collapsed"><TextBlock Text="Z (X не меняется)"/><TextBox x:Name="HLineZTextBox" Margin="0,2,0,6"/><TextBlock Text="Длина"/><TextBox x:Name="HLengthTextBox" Margin="0,2,0,6"/></StackPanel>
                         <StackPanel x:Name="LineVFields" Visibility="Collapsed"><TextBlock Text="X (Z не меняется)"/><TextBox x:Name="VLineXTextBox" Margin="0,2,0,6"/><TextBlock Text="Длина"/><TextBox x:Name="VLengthTextBox" Margin="0,2,0,6"/></StackPanel>
                         <StackPanel x:Name="ArcFields" Visibility="Collapsed"><TextBlock Text="X"/><TextBox x:Name="ArcXTextBox" Margin="0,2,0,6"/><TextBlock Text="Z"/><TextBox x:Name="ArcZTextBox" Margin="0,2,0,6"/><TextBlock Text="Радиус"/><TextBox x:Name="RadiusTextBox" Margin="0,2,0,6"/><TextBlock Text="I (центр X)"/><TextBox x:Name="ITextBox" Margin="0,2,0,6"/><TextBlock Text="K (центр Z)"/><TextBox x:Name="KTextBox" Margin="0,2,0,6"/><CheckBox x:Name="DmsModeCheckBoxArc" Content="Градусы-минуты-секунды (° ′ ″)" Checked="DmsMode_Changed" Unchecked="DmsMode_Changed" Margin="0,8,0,6"/><StackPanel x:Name="B1DecGroup"><TextBlock Text="b1 (не используется)"/><TextBox x:Name="B1TextBox" Margin="0,2,0,6"/></StackPanel><StackPanel x:Name="B1DmsGroup" Visibility="Collapsed"><TextBlock Text="b1 (° ′ ″; знак — в градусах)"/><StackPanel Orientation="Horizontal"><TextBox x:Name="B1DTextBox" Width="56"/><TextBlock Text="°" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="B1MTextBox" Width="44"/><TextBlock Text="′" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="B1STextBox" Width="44"/><TextBlock Text="″" VerticalAlignment="Center" Margin="3,0,0,0"/></StackPanel></StackPanel><StackPanel x:Name="B2DecGroup"><TextBlock Text="b2"/><TextBox x:Name="B2TextBox" Margin="0,2,0,6"/></StackPanel><StackPanel x:Name="B2DmsGroup" Visibility="Collapsed"><TextBlock Text="b2 (° ′ ″; знак — в градусах)"/><StackPanel Orientation="Horizontal"><TextBox x:Name="B2DTextBox" Width="56"/><TextBlock Text="°" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="B2MTextBox" Width="44"/><TextBlock Text="′" VerticalAlignment="Center" Margin="3,0,5,0"/><TextBox x:Name="B2STextBox" Width="44"/><TextBlock Text="″" VerticalAlignment="Center" Margin="3,0,0,0"/></StackPanel></StackPanel><TextBlock Text="Направление"/><ComboBox x:Name="DirectionComboBox" SelectedIndex="0"><ComboBoxItem Content="Против часовой"/><ComboBoxItem Content="По часовой"/></ComboBox></StackPanel>
-                         <Button x:Name="AddButton" Content="Добавить блок" Click="AddBlock_Click" Padding="10,6" Margin="0,12,0,8"/><TextBlock x:Name="ResultText" TextWrapping="Wrap"/><StackPanel x:Name="AlternativePanel" Visibility="Collapsed" Margin="0,8,0,0"><TextBlock Text="Выберите вариант:"/><StackPanel Orientation="Horizontal"><Button x:Name="AlternativeButton0" Click="AlternativeButton_Click" Padding="8,4" Margin="0,2,6,2"/><Button x:Name="AlternativeButton1" Click="AlternativeButton_Click" Padding="8,4" Margin="0,2,0,2"/></StackPanel></StackPanel><TextBlock Text="Enter — добавить · Ctrl+1..4 — тип · Ctrl+N — новый контур · X/Z: ++5 или --2.5 — приращение · углы: 30.5 или 30° 30′ 0″ · Ctrl+D — °′″ · Ctrl+R — направление дуги" FontSize="11" Foreground="#666666" TextWrapping="Wrap"/>
+                        <StackPanel x:Name="TransitionPanel" Margin="0,8,0,0">
+                            <TextBlock Text="Переход к следующему блоку"/>
+                            <DockPanel><ComboBox x:Name="TransitionKindBox" SelectedIndex="0" Width="96">
+                                <ComboBoxItem Content="Фаска"/><ComboBoxItem Content="Радиус"/>
+                            </ComboBox><TextBox x:Name="TransitionSizeBox" Margin="5,0,0,0" ToolTip="Размер в мм. Пусто — без перехода."/></DockPanel>
+                            <ComboBox x:Name="ApproachBox" SelectedIndex="0" ToolTip="Направление подхода к начальной точке">
+                                <ComboBoxItem Content="Подход → +Z"/><ComboBoxItem Content="Подход ↑ +X"/>
+                                <ComboBoxItem Content="Подход ← −Z"/><ComboBoxItem Content="Подход ↓ −X"/>
+                            </ComboBox>
+                        </StackPanel>
+                        <Button x:Name="AddButton" Content="Добавить блок" Click="AddBlock_Click" Padding="10,6" Margin="0,12,0,8"/><TextBlock x:Name="ResultText" TextWrapping="Wrap"/><Button x:Name="ReopenAlternativeButton" Content="Показать варианты снова" Click="ReopenAlternative_Click" Visibility="Collapsed" Padding="8,4" Margin="0,6,0,0"/><StackPanel x:Name="AlternativePanel" Visibility="Collapsed" Margin="0,8,0,0"><TextBlock Text="Выберите вариант:"/><WrapPanel x:Name="AlternativeButtonsPanel"/></StackPanel><TextBlock x:Name="ShortcutHint" FontSize="11" Foreground="#666666" TextWrapping="Wrap"/>
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
         </TabItem>
-        <TabItem Header="Вывод D-009"><TextBox x:Name="OutputTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" Foreground="#F0F0F0" Background="#1E1E1E" Padding="12"/></TabItem>
+        <TabItem Header="Вывод" x:Name="OutputTab"><Grid Margin="12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Orientation="Horizontal">
+                <TextBlock Text="Результат: " VerticalAlignment="Center" Margin="0,0,6,0"/><ComboBox x:Name="OutputModeBox" Width="190" SelectedIndex="0" SelectionChanged="AllowanceInput_Changed"><ComboBoxItem Content="Исходный профиль"/><ComboBoxItem Content="С припуском"/><ComboBoxItem Content="Траектория инструмента"/></ComboBox>
+            </StackPanel></ScrollViewer>
+            <DockPanel Grid.Row="1"><WrapPanel DockPanel.Dock="Top" x:Name="AllowanceChoices"/><TextBox x:Name="OutputTextBox" Margin="0,8,0,0" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" Foreground="#F0F0F0" Background="#1E1E1E" Padding="12"/></DockPanel>
+        </Grid></TabItem>
     </TabControl>
+    </DockPanel>
 </Window>
