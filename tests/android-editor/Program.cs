@@ -169,17 +169,33 @@ foreach (var (dx48, dz48) in offsets48)
     int tip48 = Array.IndexOf(offsets48, (dx48, dz48)) + 1;
     var settings48 = taper.End with { ToolEnabled = true, ToolRadius = 0.4, ToolTip = tip48, ToolLeft = left48 };
     var path48 = settings48.Calculate(kernel48, taper.Blocks, true, []).Parts;
-    Check(path48.Length == (left48 ? 5 : 8) && path48[0].Kind == 0 &&
+    Check(path48.Length == 5 && path48[0].Kind == 0 &&
         Math.Abs(path48[0].End.X - dx48 * 0.4) < 1e-8 &&
         Math.Abs(path48[0].End.Z - (dz48 + (left48 ? -1 : 1)) * 0.4) < 1e-8 &&
         Math.Abs(path48[^1].End.X - (12.5 + (dx48 + (left48 ? -1 : 1)) * 0.4)) < 1e-8 &&
         Math.Abs(path48[^1].End.Z - (-61 + dz48 * 0.4)) < 1e-8 &&
         path48.Zip(path48.Skip(1)).All(pair => Math.Abs(pair.First.End.X - pair.Second.Start.X) < 1e-8 &&
             Math.Abs(pair.First.End.Z - pair.Second.Start.Z) < 1e-8) &&
-        path48.Where(p => p.Kind == 2).All(p => p.Direction == 0 && Math.Abs(p.Radius - 0.4) < 1e-8) &&
+        path48.Select(p => (p.Kind, p.Source)).SequenceEqual(nominal48.Select(p => (p.Kind, p.Source))) &&
         taper.Overlay(nominal48, path48, true).Length == path48.Length,
         $"T{tip48}, {(left48 ? "слева" : "справа")}, непрерывная траектория с припуском");
 }
 taper.Blocks[3].Allowance = new BlockAllowance { X = 0.5 };
 Check(taper.End.Calculate(kernel48, taper.Blocks, false, []).Text.Contains("P4 - X25.000 Z-47.976"),
     "Осевое смещение сохраняет свой результат");
+
+// D-049. The explicit End fillet survives compensation as exactly one arc.
+var rounded49 = new ContourDocument {
+    Version = 1,
+    Blocks = [
+        new() { Input = new() { X = Given(10), Z = Given(0) } },
+        new() { Input = new() { Kind = 1, X = Given(10), Z = Given(-10) } }
+    ],
+    End = new() { Transition = 2, Direction = 1, Size = 1, ToolEnabled = true,
+        ToolRadius = 0.4, ToolLeft = false, ToolTip = 3 }
+};
+using var kernel49 = ProjectReplay.Build(rounded49);
+var corrected49 = rounded49.End.Calculate(kernel49, rounded49.Blocks, true, []);
+Check(corrected49.Parts.Select(p => p.Kind).SequenceEqual(new[] { 0, 1, 2 }) &&
+    Math.Abs(corrected49.Parts[2].Radius - 0.6) < 1e-8 && corrected49.Text.Contains("R0.600"),
+    "Заданное скругление End R1 сохраняется одной дугой после коррекции");

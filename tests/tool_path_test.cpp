@@ -126,3 +126,20 @@ TEST(ToolPathTest, StartMarkerFollowsToolAndTangentArcStaysConnected) {
     EXPECT_FALSE(contour::toolPath({marker}, 1, false, 3, path, failed));
     EXPECT_TRUE(path.empty());
 }
+
+TEST(ToolPathTest, OutsideCornerExtendsBothLinesWithoutAddingArc) {
+    const auto face = line({0, 0}, {10, 0}, 1);
+    const auto cylinder = line({10, 0}, {10, -5}, 2);
+    std::vector<ProfilePart> path;
+    std::size_t failed = 0;
+    ASSERT_TRUE(contour::toolPath({face, cylinder}, 1, false, 3, path, failed));
+    ASSERT_EQ(path.size(), 2u);
+    for (const auto &part : path)
+        EXPECT_EQ(part.kind, ElementKind::Line);
+    EXPECT_DOUBLE_EQ(path.front().end.x, 10);
+    EXPECT_DOUBLE_EQ(path.front().end.z, 0);
+    EXPECT_DOUBLE_EQ(path.back().start.x, 10);
+    EXPECT_DOUBLE_EQ(path.back().start.z, 0);
+    EXPECT_FALSE(contour::toolPath({face, cylinder}, 6, true, 3, path, failed));
+    EXPECT_TRUE(path.empty());
+}

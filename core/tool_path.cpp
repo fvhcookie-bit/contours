@@ -88,7 +88,8 @@ bool lineLine(const ProfilePart &a, const ProfilePart &b, Point &result) {
         return false;  // Parallel carriers are deliberately left ambiguous.
     const double t = cross(sub(b.start, a.start), db) / determinant;
     result = add(a.start, mul(da, t));
-    return finite(result) && onLineForward(a, result) && onLineForward(b, result);
+    // The intersection may lie on either extension. The caller checks traversal order.
+    return finite(result);
 }
 
 bool lineCircle(const ProfilePart &line, const ProfilePart &arc, Point &result) {
@@ -182,25 +183,6 @@ bool validPart(const ProfilePart &part) {
     return sweep(part) > eps && sweep(part) <= 2 * pi + eps;
 }
 
-ProfilePart roundJoin(Point vertex, Point start, Point end, double radius,
-                      const ProfilePart &incoming) {
-    ProfilePart join{};
-    join.kind = ElementKind::Arc;
-    join.start = start;
-    join.end = end;
-    join.radius = radius;
-    join.source = incoming.source;
-    join.arc.i = {vertex.x, FieldState::Computed};
-    join.arc.k = {vertex.z, FieldState::Computed};
-    join.arc.direction = cross(sub(start, vertex), sub(end, vertex)) >= 0
-                             ? ArcDirection::CounterClockwise
-                             : ArcDirection::Clockwise;
-    const double angle = std::abs(std::atan2(cross(sub(start, vertex), sub(end, vertex)),
-                                             dot(sub(start, vertex), sub(end, vertex))));
-    join.arc.b2 = {angle * 180.0 / pi, FieldState::Computed};
-    return join;
-}
-
 bool translate(ProfilePart &part, double radius, int tip) {
     auto move = [&](Point p) -> std::optional<Point> { return toolTipFromCenter(p, radius, tip); };
     const auto start = move(part.start), end = move(part.end);
@@ -259,22 +241,20 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
         return true;
     }
     std::vector<ProfilePart> result;
-    result.reserve(stock.size() * 2);
+    result.reserve(stock.size());
     for (std::size_t i = 0; i < shifted.size(); ++i) {
         ProfilePart current = shifted.at(i);
         if (i > 0) {
             Point join{};
             bool intersected = false;
             const auto &previous = result.back();
-            bool outside = false;
             if (nearlyEqual(previous.end, current.start)) {
                 join = previous.end;
                 intersected = true;
             } else if (previous.kind == ElementKind::Line && current.kind == ElementKind::Line) {
                 const Point a = sub(previous.end, previous.start),
                             b = sub(current.end, current.start);
-                outside = cross(a, b) * (left ? 1 : -1) < 0;
-                intersected = !outside && lineLine(previous, current, join) &&
+                intersected = lineLine(previous, current, join) &&
                               dot(sub(join, previous.start), a) > 0 &&
                               dot(sub(current.end, join), b) > 0;
             } else if (previous.kind == ElementKind::Line)
@@ -286,10 +266,6 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
             if (intersected) {
                 result.back().end = join;
                 current.start = join;
-            } else if (outside) {
-                const Point vertex = stock.at(first + i).start;
-                result.push_back(roundJoin(vertex, result.back().end, current.start, radius,
-                                           stock.at(first + i - 1)));
             } else {
                 failedSource = stock.at(first + i).source;
                 out.clear();
