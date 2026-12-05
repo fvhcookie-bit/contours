@@ -12,6 +12,16 @@ app/ContoursApp/obj/
 # Внутренние документы (не для GitHub): аудиты и промпты
 audits/
 
+# Локальные инструменты ИИ-сессий и настройки среды (не для GitHub)
+.opencode/
+opencode.jsonc
+AGENTS.md
+.vs/
+coverage/
+TestResults/
+*.user
+contours-keystore/
+
 /app/ContoursAndroid/bin/
 /app/ContoursAndroid/obj/
 
