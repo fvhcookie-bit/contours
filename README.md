@@ -4,7 +4,7 @@
 
 ## Закрытая бета для Windows и Android
 
-[Скачать сборки в Google Drive](https://drive.google.com/drive/folders/14n2o_9BtdQ8CWVg1ObdsUWc9I7zbhQSG) · [Релизы на GitHub](https://github.com/fvhcookie-bit/contours/releases)
+Сборки для скачивания доступны на странице [релизов на GitHub](https://github.com/fvhcookie-bit/contours/releases).
 
 В Windows распакуйте ZIP целиком и запустите ContoursApp.exe. На Android откройте APK и подтвердите установку. Для обновления установите новый релиз поверх предыдущего.
 
@@ -28,9 +28,8 @@
 - [Журнал изменений](CHANGELOG.md)
 - [Требования](docs/REQUIREMENTS.md)
 - [Проверочные примеры](docs/examples.md)
-- [Чек-лист приёмки приложения](docs/OWNER_CHECKLIST.md)
 - [Технические заметки по Sinumerik/SinuTrain](docs/SINUMERIK_RESEARCH.md)
-- [Инженерные стандарты](vendor/engineering-standard/standards/README.md) — локальная копия, исключённая из Git.
+- [Инженерный стандарт](https://github.com/fvhcookie-bit/engineering-standard) — локальная копия в `vendor/engineering-standard/`, в Git не входит.
 
 Документы ведутся простым языком. Технические термины поясняются при необходимости.
 

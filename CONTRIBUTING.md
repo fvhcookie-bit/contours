@@ -1,6 +1,6 @@
 # Как работать с проектом
 
-Проект разрабатывается в OpenCode на Windows 10 с PowerShell 7, Python и Visual Studio.
+Проект разрабатывается на Windows 10 с PowerShell 7, Python и Visual Studio.
 
 ## Перед началом
 
@@ -41,9 +41,8 @@ git status --short
 
 ## Инженерный стандарт
 
-Локальная копия стандарта находится в `vendor/engineering-standard/` и намеренно не включается в Git. Основные документы:
+Проект ведётся по [инженерному стандарту](https://github.com/fvhcookie-bit/engineering-standard); локальная копия лежит в `vendor/engineering-standard/` и намеренно не включается в Git. Репозиторий отнесён к классу К3 (прототип) по разделу 0.6 стандарта. Основные документы:
 
-- `standards/AI_AGENT_RULES.md` — правила для агента;
 - `standards/ENGINEERING_PRINCIPLES.md` — полная версия принципов;
 - `standards/QUALITY_GATES.md` — проверки качества;
 - `standards/TRACEABILITY.md` — связь целей и правил.
