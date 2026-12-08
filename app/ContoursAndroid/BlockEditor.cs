@@ -106,27 +106,27 @@ internal sealed class BlockEditor : KeypadPage
             form.Add(Field("a1", input.Line.A1));
 
         }
-        if (input.Kind != (int)CcKind.Arc)
+        // Переход задаётся на блоке любого типа, включая дугу (D-053):
+        // геометрия дуги остаётся только для просмотра, переход к следующему
+        // блоку вводится.
+        form.Add(Field("Переход, мм", input.Transition == 0 ? default : new CcField { State = 1, Value = input.TransitionSize }));
+        var transitionBar = new Grid { ColumnSpacing = 5, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
+        string[] transitionNames = ["Фаска", "Радиус"];
+        for (int i = 0; i < transitionNames.Length; i++)
         {
-            form.Add(Field("Переход, мм", input.Transition == 0 ? default : new CcField { State = 1, Value = input.TransitionSize }));
-            var transitionBar = new Grid { ColumnSpacing = 5, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
-            string[] transitionNames = ["Фаска", "Радиус"];
-            for (int i = 0; i < transitionNames.Length; i++)
+            int mode = i + 1;
+            var button = MobileButtons.Create(transitionNames[i], (input.Transition == 0 ? 1 : input.Transition) == mode);
+            button.HeightRequest = 42;
+            button.FontSize = 13;
+            button.Clicked += (_, _) =>
             {
-                int mode = i + 1;
-                var button = MobileButtons.Create(transitionNames[i], (input.Transition == 0 ? 1 : input.Transition) == mode);
-                button.HeightRequest = 42;
-                button.FontSize = 13;
-                button.Clicked += (_, _) =>
-                {
-                    input.Transition = mode;
-                    for (int j = 0; j < transitionTypes.Count; j++) MobileButtons.Paint(transitionTypes[j], j + 1 == mode);
-                };
-                transitionTypes.Add(button);
-                transitionBar.Add(button, i, 0);
-            }
-            form.Add(transitionBar);
+                input.Transition = mode;
+                for (int j = 0; j < transitionTypes.Count; j++) MobileButtons.Paint(transitionTypes[j], j + 1 == mode);
+            };
+            transitionTypes.Add(button);
+            transitionBar.Add(button, i, 0);
         }
+        form.Add(transitionBar);
         if (input.Kind == 0)
         {
             approachButton = MobileButtons.Create($"Подход {new[] { "→ +Z", "↑ +X", "← −Z", "↓ −X" }[approach]}");
@@ -206,6 +206,13 @@ internal sealed class BlockEditor : KeypadPage
             typeBar.IsVisible = false;
             coords.IsEnabled = false;
             foreach (var field in primary) field.IsReadOnly = true;
+            // Поле перехода остаётся доступным на дуге (D-053): только чтение
+            // касается геометрии дуги, переход к следующему блоку вводится.
+            if (fields.TryGetValue("Переход, мм", out var transitionEntry))
+            {
+                transitionEntry.IsReadOnly = false;
+                transitionEntry.IsEnabled = true;
+            }
             form.Add(new Label { Text = "Геометрия дуги доступна только для просмотра.", TextColor = Colors.Black });
         }
         Show(arc);
@@ -337,18 +344,10 @@ internal sealed class BlockEditor : KeypadPage
             draft.Line.A1 = ReadField("a1");
             draft.Line.A2 = ReadField("a2");
         }
-        draft.Transition = input.Transition == 0 ? 1 : input.Transition;
-        var transitionSize = ReadField("Переход, мм");
-        if (transitionSize.State == 0)
-        {
-            draft.Transition = 0;
-            draft.TransitionSize = 0;
-        }
-        else
-        {
-            if (transitionSize.Value <= 0) throw new FormatException("Размер перехода должен быть положительным числом.");
-            draft.TransitionSize = transitionSize.Value;
-        }
+        // Чтение перехода из поля формы в черновик блока (D-044.3, D-053):
+        // доступно и для дуги — геометрия дуги только для просмотра,
+        // переход к следующему блоку вводится.
+        ApplyTransition(draft);
         if (input.Kind == 0) draft.Approach = approach;
         if (axis != 0)
         {
@@ -401,13 +400,42 @@ internal sealed class BlockEditor : KeypadPage
         return new CcField { State = relative ? 3 : 1, Value = name == "X" ? number / 2 : number };
     }
 
+    // Переход из поля формы в черновик: для дуги вызывается отдельно, чтобы
+    // не трогать геометрию (Computed остаётся Computed, D-042/D-053).
+    private void ApplyTransition(CcBlock draft)
+    {
+        draft.Transition = input.Transition == 0 ? 1 : input.Transition;
+        var transitionSize = ReadField("Переход, мм");
+        if (transitionSize.State == 0)
+        {
+            draft.Transition = 0;
+            draft.TransitionSize = 0;
+        }
+        else
+        {
+            if (transitionSize.Value <= 0) throw new FormatException("Размер перехода должен быть положительным числом.");
+            draft.TransitionSize = transitionSize.Value;
+        }
+    }
+
     private async Task Accept()
     {
         if (busy) return;
         busy = true;
         try
         {
-            var draft = input.Kind == (int)CcKind.Arc ? input : Draft();
+            CcBlock draft;
+            if (input.Kind == (int)CcKind.Arc)
+            {
+                // Геометрия дуги не перечитывается из полей — применяются
+                // только вид и размер перехода (D-053).
+                draft = input;
+                ApplyTransition(draft);
+            }
+            else
+            {
+                draft = Draft();
+            }
             error.Text = "";
             if (!await apply(draft, readAllowance())) return;
             if (!adding) { await Navigation.PopModalAsync(); return; }
