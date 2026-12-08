@@ -86,8 +86,12 @@ jobs:
       # при отсутствии — добавить шаг установки (см. памятку).
       - name: Q-01 — clang-format --dry-run (core + tests)
         run: |
+          # LLVM из состава Visual Studio раннера — как локально (22.x): общий
+          # PATH может содержать старый LLVM, несовместимый с MSVC 18 STL.
+          $vsLlvm = Join-Path $env:VSINSTALLDIR 'VC\Tools\Llvm\x64\bin'
           $cf = Get-Command clang-format.exe -ErrorAction SilentlyContinue
-          if ($cf) { $clangFormat = $cf.Source }
+          if (Test-Path (Join-Path $vsLlvm 'clang-format.exe')) { $clangFormat = Join-Path $vsLlvm 'clang-format.exe' }
+          elseif ($cf) { $clangFormat = $cf.Source }
           elseif (Test-Path 'C:\Program Files\LLVM\bin\clang-format.exe') { $clangFormat = 'C:\Program Files\LLVM\bin\clang-format.exe' }
           else { Write-Error 'clang-format.exe не найден на раннере: образ изменился. Установите LLVM (например: choco install llvm) и перезапустите.'; exit 1 }
           & $clangFormat --version
@@ -105,8 +109,13 @@ jobs:
       # warning:/error:, исключения уже перечислены в .clang-tidy.
       - name: Q-02 — clang-tidy (core)
         run: |
+          # LLVM из состава Visual Studio раннера — как локально (22.x): общий
+          # PATH может содержать старый LLVM (20.x), а STL MSVC 18 требует
+          # Clang 22+ (error STL1000: Unexpected compiler version).
+          $vsLlvm = Join-Path $env:VSINSTALLDIR 'VC\Tools\Llvm\x64\bin'
           $ct = Get-Command clang-tidy.exe -ErrorAction SilentlyContinue
-          if ($ct) { $clangTidy = $ct.Source }
+          if (Test-Path (Join-Path $vsLlvm 'clang-tidy.exe')) { $clangTidy = Join-Path $vsLlvm 'clang-tidy.exe' }
+          elseif ($ct) { $clangTidy = $ct.Source }
           elseif (Test-Path 'C:\Program Files\LLVM\bin\clang-tidy.exe') { $clangTidy = 'C:\Program Files\LLVM\bin\clang-tidy.exe' }
           else { Write-Error 'clang-tidy.exe не найден на раннере: образ изменился. Установите LLVM (например: choco install llvm) и перезапустите.'; exit 1 }
           & $clangTidy --version | Select-Object -First 2
