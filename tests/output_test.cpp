@@ -204,15 +204,40 @@ TEST(Output, InitialPointApproachAndAdjacentOverlap) {
     EXPECT_EQ(before.at(1), "R2 - X2.000 Z0.000 R2.000");
 }
 
+// Случаи, оставшиеся невыполнимыми и по D-053: точная параллельность
+// (поворот +45°) и пересечение за концом исходящего отрезка. Зеркальный
+// случай этого набора (lineToEnd(-4, 10), поворот −90°) с правилом стороны
+// D-046/D-053 стал строимым — перенесён в MirrorChamferBuildsOnClockwiseTurn.
 TEST(Output, ChamferRejectsParallelAndIntersectionOutsideOutgoingSegment) {
     Contour c;
     ASSERT_EQ(c.append(point(0, 0)), AppendResult::Ok);
     auto vertex = lineToEnd(0, 10);
     vertex.transition = {contour::TransitionKind::Chamfer, 2, 0};
     ASSERT_EQ(c.append(vertex), AppendResult::Ok);
-    for (const auto &next : {lineToEnd(4, 14), lineToEnd(-4, 10), lineToEnd(1, 10)})
+    for (const auto &next : {lineToEnd(4, 14), lineToEnd(1, 10)})
         EXPECT_EQ(c.append(next), AppendResult::InvalidTransition);
     EXPECT_EQ(c.size(), 2u);
+}
+
+// D-053, ожидаемое следствие правила стороны: поворот −90° (зеркальная
+// сторона) строится фаской −45°. Тот же угол кромки, обход в другую сторону:
+// P = (0, 8) на входящем отрезке, Q = (−2, 10) на исходящем, теоретическая
+// вершина (0, 10) сохранена в блоке.
+TEST(Output, MirrorChamferBuildsOnClockwiseTurn) {
+    Contour c;
+    ASSERT_EQ(c.append(point(0, 0)), AppendResult::Ok);
+    auto vertex = lineToEnd(0, 10);
+    vertex.transition = {contour::TransitionKind::Chamfer, 2, 0};
+    ASSERT_EQ(c.append(vertex), AppendResult::Ok);
+    ASSERT_EQ(c.append(lineToEnd(-4, 10)), AppendResult::Ok);
+    const auto profile = contour::buildProfile(c);
+    ASSERT_TRUE(profile);
+    ASSERT_EQ(profile->size(), 4u);
+    EXPECT_NEAR(profile->at(1).end.z, 8, 1e-12);
+    EXPECT_NEAR(profile->at(2).end.x, -2, 1e-12);
+    EXPECT_NEAR(profile->at(2).end.z, 10, 1e-12);
+    EXPECT_EQ(c.block(1).z.value, 10);
+    EXPECT_EQ(formatContour(c).at(2), "P3 - X-2.000 Z10.000");
 }
 
 TEST(Output, EndTrimsOnlyOutputAndRejectsImpossibleReplacement) {

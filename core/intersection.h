@@ -33,4 +33,18 @@ IntersectStatus intersectLineArc(Point startA, double angleARad, Point center, d
 IntersectStatus intersectArcLine(Point center, double radius, Point startA, double angleARad,
                                  std::vector<Point> &out);
 
+// Пересекает БЕЗГРАНИЧНУЮ прямую с окружностью по формулам L1–L5 из
+// docs/GEOMETRY_REFERENCE.md, §6.2. В отличие от intersectLineArc параметр
+// вдоль прямой любого знака; в out попадают корни в порядке параметра s.
+// Радиус должен быть положительным.
+IntersectStatus intersectLineCircle(Point startA, double angleARad, Point center, double radius,
+                                    std::vector<Point> &out);
+
+// Пересекает две окружности по формулам O1–O4 из docs/GEOMETRY_REFERENCE.md,
+// §6.3. Радиусы должны быть положительными. Совпадающие окружности дают
+// Parallel (общие точки — вся окружность, K7), концентрические без совпадения
+// радиусов — None. Из двух точек первая лежит влево от оси центров A→B (O4).
+IntersectStatus intersectCircleCircle(Point centerA, double radiusA, Point centerB, double radiusB,
+                                      std::vector<Point> &out);
+
 }  // namespace contour

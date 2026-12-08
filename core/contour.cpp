@@ -395,11 +395,13 @@ AppendResult Contour::append(const Element &input) {
     if (!hasTransitions_ && end_.kind == TransitionKind::None && t.kind == TransitionKind::None)
         return appendChecked(input);
     if (t.kind != TransitionKind::None &&
-        (input.kind == ElementKind::Arc || !std::isfinite(t.size) || t.size <= 0 ||
-         t.approach < 0 || t.approach > 3))
+        (!std::isfinite(t.size) || t.size <= 0 || t.approach < 0 || t.approach > 3))
         return AppendResult::InvalidTransition;
+    // После блока с переходом допустимы отрезок и дуга (D-053); исходящая
+    // точка вырождена — стык не построить. Фактическая геометрия стыка
+    // проверяется пробной сборкой профиля ниже.
     if (!blocks_.empty() && blocks_.back().transition.kind != TransitionKind::None &&
-        input.kind != ElementKind::Line)
+        input.kind == ElementKind::Point)
         return AppendResult::InvalidTransition;
     Contour trial = *this;
     auto result = trial.appendChecked(input);
