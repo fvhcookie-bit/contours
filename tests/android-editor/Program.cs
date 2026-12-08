@@ -143,6 +143,69 @@ foreach (var kind in new[] { 1, 2 })
         $"Переход {kind}: теоретическая вершина сохранена, в выводе четыре участка");
     Check(rebuilt.OutputLineScaled(2, 2).StartsWith(kind == 2 ? "R3" : "P3"), "Тип перехода восстановлен из файла");
 }
+
+// --- Переходы на дугах (D-053): документ, реплей, файл, припуск, End. ---
+
+foreach (int kind in new[] { 1, 2 })
+{
+    var arcDocument = new ContourDocument { Version = 1, Blocks = [
+        new ProjectBlock { Input = new CcBlock { Kind = 0, X = Given(5), Z = Given(0) } },
+        new ProjectBlock { Input = new CcBlock { Kind = 2, X = Given(-5), Z = Given(0),
+            Radius = Given(5), Arc = new CcArcInput { I = Given(0), K = Given(0), Direction = 0 },
+            Transition = kind, TransitionSize = 1 } },
+        new ProjectBlock { Input = new CcBlock { Kind = 1, X = Given(-9), Z = Given(0) } }
+    ] };
+    using var arcTransitionKernel = ProjectReplay.Build(arcDocument);
+    string trimmed = kind == 2 ? "R2 - X-9.860 Z-0.833 R5.000" : "R2 - X-9.801 Z-0.993 R5.000";
+    Check(arcTransitionKernel.OutputCountScaled(2) == 4 &&
+          arcTransitionKernel.OutputLineScaled(1, 2) == trimmed &&
+          arcTransitionKernel.Block(1).X.Value == -5,
+        $"Дуга с переходом {kind}: катет по дуге, четыре участка, вершина сохранена");
+    Check(arcTransitionKernel.OutputLineScaled(2, 2).StartsWith(kind == 2 ? "R3 - X-11.832" : "P3 - X-11.787"),
+        $"Дуга с переходом {kind}: точка Q на исходящем отрезке");
+    using var arcBytes = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(arcDocument.Encode()));
+    using var arcRebuilt = ProjectReplay.Build(ContourDocument.ReadStream(arcBytes));
+    Check(SameParts(arcRebuilt.Profile(), arcTransitionKernel.Profile()),
+        $"Дуга с переходом {kind}: профиль восстановлен из файла");
+}
+
+var arcFixture = ContourDocument.Read(Fixture("arc-transition.contour"));
+using var arcFixtureReplay = ProjectReplay.Build(arcFixture);
+Check(arcFixtureReplay.OutputCountScaled(2) == 4 &&
+      arcFixtureReplay.OutputLineScaled(2, 2) == "P3 - X-11.787 Z0.000",
+    "Fixture дуги с фаской: файл читается, переход восстанавливается");
+
+// Терминальная фаска End после дуги (D-046/D-053): катет по дуге, Q на луче выхода.
+var endAfterArc = new ContourDocument { Version = 1, Blocks = [
+    new ProjectBlock { Input = new CcBlock { Kind = 0, X = Given(5), Z = Given(0) } },
+    new ProjectBlock { Input = new CcBlock { Kind = 2, X = Given(-5), Z = Given(0),
+        Radius = Given(5), Arc = new CcArcInput { I = Given(0), K = Given(0), Direction = 0 } } }
+], End = new EndSettings { Transition = 1, Direction = 1, Size = 1 } };
+using var endArcKernel = ProjectReplay.Build(endAfterArc);
+Check(endArcKernel.OutputCountScaled(2) == 3 &&
+      endArcKernel.OutputLineScaled(2, 2) == "P3 - X-7.814 Z0.000",
+    "End-фаска после дуги: P на дуге, Q на луче выхода");
+
+// Припуск на дугу с фаской: переход переносится вместе с профилем на (dx, dz).
+var arcStock = new ContourDocument { Version = 1, Blocks = [
+    new ProjectBlock { Input = new CcBlock { Kind = 0, X = Given(0), Z = Given(0) } },
+    new ProjectBlock { Input = new CcBlock { Kind = 1, X = Given(5), Z = Given(0) } },
+    new ProjectBlock { Input = new CcBlock { Kind = 2, X = Given(-5), Z = Given(0),
+        Radius = Given(5), Arc = new CcArcInput { I = Given(0), K = Given(0), Direction = 0 },
+        Transition = 1, TransitionSize = 1 } },
+    new ProjectBlock { Input = new CcBlock { Kind = 1, X = Given(-9), Z = Given(0) } }
+] };
+using var arcStockKernel = ProjectReplay.Build(arcStock);
+var arcAllowance = new AllowancePreviewSettings { GlobalX = 0.2, GlobalZ = 0.1, Left = false };
+var shiftedArc = arcAllowance.Calculate(arcStockKernel);
+var nominalArc = arcStockKernel.Profile();
+Check(shiftedArc.Parts.Select(p => (p.Kind, p.Source))
+          .SequenceEqual(nominalArc.Select(p => (p.Kind, p.Source))) &&
+      shiftedArc.Parts.Zip(shiftedArc.Parts.Skip(1))
+          .All(pair => Math.Abs(pair.First.End.X - pair.Second.Start.X) < 1e-8 &&
+                       Math.Abs(pair.First.End.Z - pair.Second.Start.Z) < 1e-8) &&
+      Math.Abs(shiftedArc.Parts[2].Radius - 5.2) < 1e-9,
+    "Припуск на дуге с фаской: состав профиля сохранён, переход на месте, радиус 5.2");
 Check(PadInput.Edit("5", 1, 0, "Backspace") == ("", 0) && PadInput.Edit("", 0, 0, "7") == ("7", 1), "Последнюю цифру можно стереть и ввести новое значение");
 var viewport = new ProfileViewport();
 viewport.Move(0, 0, 20, -10, 1);

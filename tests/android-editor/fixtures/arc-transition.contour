@@ -1,0 +1,34 @@
+{
+  "Version": 1,
+  "Blocks": [
+    {
+      "Input": {
+        "Kind": 0,
+        "X": { "Value": 5, "State": 1 },
+        "Z": { "Value": 0, "State": 1 }
+      }
+    },
+    {
+      "Input": {
+        "Kind": 2,
+        "X": { "Value": -5, "State": 1 },
+        "Z": { "Value": 0, "State": 1 },
+        "Radius": { "Value": 5, "State": 1 },
+        "Arc": {
+          "I": { "Value": 0, "State": 1 },
+          "K": { "Value": 0, "State": 1 },
+          "Direction": 0
+        },
+        "Transition": 1,
+        "TransitionSize": 1
+      }
+    },
+    {
+      "Input": {
+        "Kind": 1,
+        "X": { "Value": -9, "State": 1 },
+        "Z": { "Value": 0, "State": 1 }
+      }
+    }
+  ]
+}
