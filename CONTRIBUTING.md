@@ -25,9 +25,9 @@ pwsh -NoProfile -File .\scripts\cve-audit.ps1            # аудит завис
 
 
 `lint.ps1` проверяет формат по `.clang-format` и выполняет clang-tidy по
-`.clang-tidy` (профиль стандарта); для него нужна конфигурация сборки с
-`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` (уже настроена). Автоисправление
-формата: `lint.ps1 -Fix`.
+`.clang-tidy` (профиль стандарта). Штатная проверка создаёт или использует
+compilation database (`compile_commands.json`) перед запуском clang-tidy.
+Автоисправление формата: `lint.ps1 -Fix`.
 
 ## Перед коммитом
 
