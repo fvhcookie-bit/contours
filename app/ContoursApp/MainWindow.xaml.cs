@@ -293,7 +293,9 @@ public partial class MainWindow : Window
         bool followsArc = previous >= 0 && contour.Block(previous).Kind == (int)CcKind.Arc;
         TangentCheck.IsEnabled = tag == "arc" || (tag != "point" && followsArc);
         TangentCheck.Visibility = TangentCheck.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
-        TransitionPanel.Visibility = tag == "arc" ? Visibility.Collapsed : Visibility.Visible;
+        // Панель перехода доступна для всех типов блоков, включая дуги
+        // (D-053); направление подхода — только у начальной точки.
+        TransitionPanel.Visibility = Visibility.Visible;
         ApproachBox.Visibility = tag == "point" ? Visibility.Visible : Visibility.Collapsed;
         PointFields.Visibility = tag == "point" ? Visibility.Visible : Visibility.Collapsed;
         LineFreeFields.Visibility = tag == "line" ? Visibility.Visible : Visibility.Collapsed;
@@ -715,7 +717,8 @@ public partial class MainWindow : Window
         block = new CcBlock();
         if (KindComboBox.SelectedItem is not ComboBoxItem item) return false;
         string tag = (string)item.Tag; block.Kind = tag == "point" ? 0 : tag == "arc" ? 2 : 1;
-        if (tag != "arc" && !string.IsNullOrWhiteSpace(TransitionSizeBox.Text))
+        // Переход собирается для всех типов блоков, включая дуги (D-053).
+        if (!string.IsNullOrWhiteSpace(TransitionSizeBox.Text))
         {
             if (!NumericExpression.TryRead(TransitionSizeBox.Text, out double size) || size <= 0)
             {
