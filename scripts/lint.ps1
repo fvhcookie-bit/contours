@@ -7,10 +7,13 @@
 # Сборка и юнит-тесты (Q-04) — отдельный scripts\build.ps1 -Build -Test.
 # Секреты (Q-07) — scripts\security-check.ps1 (и Git hook pre-commit).
 # Аудит CVE (Q-08) — scripts\cve-audit.ps1.
+# Путь к VS: параметр -VsRoot, затем CONTOURS_VS_ROOT, затем vswhere.
+# Для установки в нестандартном месте задайте CONTOURS_VS_ROOT, если vswhere её не находит.
 
 [CmdletBinding()]
 param(
-    [switch]$Fix  # применить clang-format к файлам (иначе — только проверка)
+    [switch]$Fix,  # применить clang-format к файлам (иначе — только проверка)
+    [string]$VsRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +21,19 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$vs = "D:\Program Files\Microsoft Visual Studio\18\Community"
+$vsWhere = if (${env:ProgramFiles(x86)}) {
+    Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+} else {
+    'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+}
+$vs = if ($VsRoot) { $VsRoot } elseif ($env:CONTOURS_VS_ROOT) { $env:CONTOURS_VS_ROOT } else {
+    if (-not (Test-Path $vsWhere)) {
+        throw "Не найден vswhere.exe: $vsWhere. Укажите -VsRoot или CONTOURS_VS_ROOT."
+    }
+    & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+        Select-Object -First 1
+}
+if (-not $vs) { throw 'Visual Studio не найдено через vswhere. Укажите -VsRoot или CONTOURS_VS_ROOT.' }
 $llvm = "$vs\VC\Tools\Llvm\x64\bin"
 $clangFormat = "$llvm\clang-format.exe"
 $clangTidy = "$llvm\clang-tidy.exe"

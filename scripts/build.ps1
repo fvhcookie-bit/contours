@@ -2,7 +2,8 @@
 param(
     [switch]$Configure,
     [switch]$Build,
-    [switch]$Test
+    [switch]$Test,
+    [string]$VsRoot
 )
 
 # Сборка и проверка ядра одной командой.
@@ -10,13 +11,27 @@ param(
 #
 # Активирует окружение MSVC, конфигурирует CMake и запускает тесты.
 # Повторяемый способ сборки (требование H6/H9: проверка выполняется реально).
+# Путь к VS: параметр -VsRoot, затем CONTOURS_VS_ROOT, затем vswhere.
+# Для установки в нестандартном месте задайте CONTOURS_VS_ROOT, если vswhere её не находит.
 
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$vs = "D:\Program Files\Microsoft Visual Studio\18\Community"
+$vsWhere = if (${env:ProgramFiles(x86)}) {
+    Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+} else {
+    'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+}
+$vs = if ($VsRoot) { $VsRoot } elseif ($env:CONTOURS_VS_ROOT) { $env:CONTOURS_VS_ROOT } else {
+    if (-not (Test-Path $vsWhere)) {
+        throw "Не найден vswhere.exe: $vsWhere. Укажите -VsRoot или CONTOURS_VS_ROOT."
+    }
+    & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+        Select-Object -First 1
+}
+if (-not $vs) { throw 'Visual Studio не найдено через vswhere. Укажите -VsRoot или CONTOURS_VS_ROOT.' }
 $vcvars = "$vs\VC\Auxiliary\Build\vcvarsall.bat"
 $cmake = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
 $ninja = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
