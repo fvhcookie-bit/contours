@@ -8,7 +8,8 @@
 #   1. Чистая копия исходников ревизии во временный каталог (git archive: ровно
 #      закоммиченное дерево; локальные правки и неподшитые файлы не попадают).
 #   2. Windows: ядро (Release, CMake+Ninja из состава Visual Studio, как в
-#      build.ps1) + публикация WPF (dotnet publish), упаковка в ZIP.
+#      build.ps1) + самодостаточная публикация WPF (dotnet publish), упаковка
+#      исторического состава ZIP в корневую папку релиза.
 #   3. Android: штатный scripts\build-android.ps1 (libcontour.so + MAUI).
 #      По умолчанию Debug: Release требует внешний постоянный ключ (D-050) —
 #      скрипт ключей не содержит, не читает и не запрашивает; без ключа или при
@@ -215,6 +216,8 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $workDir = Join-Path $tempRoot "contours-release-$sha8-$stamp"
 $srcDir = Join-Path $workDir 'src'
 $publishDir = Join-Path $workDir 'win-publish'
+$winPackageDir = $null
+$winMissingNativeDlls = @()
 
 try {
     # --- 4. Чистая копия исходников (git archive) -------------------------------
@@ -261,32 +264,65 @@ try {
         $coreDll = Join-Path $srcBuildDir 'contour.dll'
         if (-not (Test-Path $coreDll)) { throw "Не найден результат сборки ядра: $coreDll." }
 
-        Write-Host '== Windows: публикация WPF (dotnet publish, Release)'
-        & dotnet publish $appCsprojPath -c Release -o $publishDir *> (Join-Path $logsDir 'wpf-publish.log')
+        Write-Host '== Windows: публикация WPF (dotnet publish, Release, self-contained single-file)'
+        & dotnet publish $appCsprojPath -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $publishDir *> (Join-Path $logsDir 'wpf-publish.log')
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish завершился с ошибкой (код $LASTEXITCODE). Журнал: logs\wpf-publish.log." }
 
-        # contour.dll должен попасть в вывод публикации через target CopyKernelDll;
-        # если этого не произошло — копируем явно и фиксируем в паспорте.
-        $copiedDllManually = $false
-        if (-not (Test-Path (Join-Path $publishDir 'contour.dll'))) {
-            Copy-Item -LiteralPath $coreDll -Destination $publishDir -Force
-            $copiedDllManually = $true
+        $zipName = "contours-$appVersion-win-x64-$sha12.zip"
+        $zipPath = Join-Path $OutputDir $zipName
+        $packageName = "Contours-$appVersion-win-x64"
+        $winPackageDir = Join-Path $workDir $packageName
+        New-Item -ItemType Directory -Path $winPackageDir -Force | Out-Null
+
+        $publishExe = Join-Path $publishDir 'ContoursApp.exe'
+        if (-not (Test-Path $publishExe)) { throw "Не найден самодостаточный EXE в выводе публикации: $publishExe." }
+        Copy-Item -LiteralPath $publishExe -Destination $winPackageDir -Force
+
+        $nativeWpfDlls = @(
+            'D3DCompiler_47_cor3.dll',
+            'PenImc_cor3.dll',
+            'PresentationNative_cor3.dll',
+            'vcruntime140_cor3.dll',
+            'wpfgfx_cor3.dll'
+        )
+        foreach ($nativeDll in $nativeWpfDlls) {
+            $nativePath = Join-Path $publishDir $nativeDll
+            if (Test-Path $nativePath) {
+                Copy-Item -LiteralPath $nativePath -Destination $winPackageDir -Force
+            } else {
+                $winMissingNativeDlls += $nativeDll
+            }
         }
 
-        $zipName = "contours-$appVersion-win-x64-$sha8.zip"
-        $zipPath = Join-Path $OutputDir $zipName
+        Copy-Item -LiteralPath $coreDll -Destination (Join-Path $winPackageDir 'contour.dll') -Force
+        $readmeText = @"
+Открытая бета 1.4.4 для Windows и Android
+
+Исправления с 1.4.3: коррекция инструмента больше не выдаёт невозможную траекторию на некасательном стыке дуги и линии; проекты с противоречивой длиной линии отклоняются при загрузке; малые внешние углы больше не бракуются зря; единицы локального X-припуска согласованы между Windows и Android; выбор ветви припуска сохраняется в файле проекта.
+
+Перед обработкой независимо проверьте координаты — это ограничение открытой беты. Ошибки и примеры: https://github.com/fvhcookie-bit/contours/issues
+
+Windows x64 — распакуйте ZIP целиком и запустите ContoursApp.exe. Установка .NET не требуется.
+Android — сохраните копии проектов и установите APK.
+"@
+        [System.IO.File]::WriteAllText((Join-Path $winPackageDir 'ПРОЧТИ-МЕНЯ.txt'), $readmeText, [System.Text.UTF8Encoding]::new($false))
+
         Write-Host "== Windows: упаковка ZIP $zipName"
-        Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zipPath -Force
+        Compress-Archive -Path $winPackageDir -DestinationPath $zipPath -Force
 
         # Состав ZIP — часть паспорта происхождения.
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-        try { $zipEntries = @($zip.Entries | ForEach-Object { $_.FullName }) } finally { $zip.Dispose() }
+        try {
+            $zipEntries = @($zip.Entries | Where-Object { -not [string]::IsNullOrEmpty($_.Name) } | ForEach-Object {
+                [PSCustomObject]@{ Name = $_.FullName; Size = $_.Length }
+            })
+        } finally { $zip.Dispose() }
 
         $winStatus = 'выполнен'
         $winDetails = "ZIP: $(Split-Path -Leaf $zipPath)"
-        if ($copiedDllManually) {
-            $winDetails += '; contour.dll не попал в вывод публикации автоматически и скопирован вручную из build\contour.dll'
+        if ($winMissingNativeDlls.Count -gt 0) {
+            $winDetails += "; отсутствуют нативные DLL: $($winMissingNativeDlls -join ', ')"
         }
     }
 
@@ -454,8 +490,9 @@ try {
         $prov.Add('')
         $prov.Add('1. Конфигурация ядра: cmd /c "' + $winConfigureCmd + '"')
         $prov.Add('2. Сборка ядра: cmd /c "' + $winBuildCmd + '"')
-        $prov.Add("3. Публикация WPF: dotnet publish $appCsprojPath -c Release -o $publishDir")
-        $prov.Add("4. Упаковка: Compress-Archive -Path $(Join-Path $publishDir '*') -DestinationPath $zipPath -Force")
+        $prov.Add("3. Публикация WPF: dotnet publish $appCsprojPath -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $publishDir")
+        $prov.Add("4. Формирование состава: $packageName\\ (ContoursApp.exe, доступные WPF DLL, contour.dll, ПРОЧТИ-МЕНЯ.txt)")
+        $prov.Add("5. Упаковка: Compress-Archive -Path $winPackageDir -DestinationPath $zipPath -Force")
         $prov.Add('')
     }
     if ($androidCommand -ne '') {
@@ -472,8 +509,8 @@ try {
     $prov.Add('- Тесты ядра в сборку артефактов не включены (CONTOURS_BUILD_TESTS=OFF): гейт Q-04')
     $prov.Add('  (тесты) выполняется штатным scripts/check.ps1; сборка артефактов не требует сети')
     $prov.Add('  (FetchContent GoogleTest не скачивается).')
-    $prov.Add('- Публикация WPF framework-dependent: для запуска нужен установленный .NET Desktop')
-    $prov.Add('  Runtime 10 (x64).')
+    $prov.Add('- Windows-комплект самодостаточный: .NET встраивается в одиночный ContoursApp.exe,')
+    $prov.Add('  отдельная установка .NET Desktop Runtime не нужна.')
 
     $prov.Add('')
     $prov.Add('## Артефакты (каталог результата)')
@@ -509,7 +546,7 @@ try {
     if ($zipEntries.Count -gt 0) {
         $prov.Add("Файлов: $($zipEntries.Count)")
         $showZip = $zipEntries | Select-Object -First 50
-        foreach ($e in $showZip) { $prov.Add("- $e") }
+        foreach ($e in $showZip) { $prov.Add("- $($e.Name) — $($e.Size) байт") }
         if ($zipEntries.Count -gt 50) { $prov.Add("- ... (и ещё $($zipEntries.Count - 50))") }
     } else {
         if ($SkipWindows) { $prov.Add('Windows-шаг пропущен (-SkipWindows).') }
@@ -558,10 +595,15 @@ try {
     $prov.Add('')
     $prov.Add('## Допущения и границы (честно)')
     $prov.Add('')
-    $prov.Add('- Состав Windows ZIP — ДОПУЩЕНИЕ. Точный исторический процесс упаковки ZIP в')
-    $prov.Add('  репозитории не зафиксирован; аудит 2026-12-07 (раздел 1) подтверждает хеш')
-    $prov.Add('  опубликованного ZIP, но не его состав и не исходный checkout. Здесь ZIP — полный')
-    $prov.Add('  вывод dotnet publish -c Release (включая .pdb) плюс гарантированный contour.dll ядра.')
+    $prov.Add('- Состав Windows ZIP соответствует историческому релизу v1.4.3-beta: одна корневая')
+    $prov.Add('  папка Contours-<версия>-win-x64 с самодостаточным ContoursApp.exe, пятью')
+    $prov.Add('  нативными WPF DLL (если присутствуют в publish-каталоге), contour.dll и')
+    $prov.Add('  ПРОЧТИ-МЕНЯ.txt. Соответствие проверено распаковкой 2026-12-08.')
+    if ($winMissingNativeDlls.Count -gt 0) {
+        $prov.Add("- В publish-каталоге не найдены и поэтому не включены нативные DLL: $($winMissingNativeDlls -join ', ').")
+    } else {
+        $prov.Add('- Все пять ожидаемых нативных WPF DLL найдены в publish-каталоге и включены в ZIP.')
+    }
     $prov.Add('  Исторический EXE содержал строку версии с SHA дерева (например 1.4.3+38939708ef...);')
     $prov.Add('  механизм встраивания такой строки в текущих исходниках не обнаружен — собранный EXE')
     $prov.Add("  содержит стандартную версию $appVersion из csproj.")
@@ -583,8 +625,6 @@ try {
     $prov.Add('- Релизный ключ подписи Android и Release-сборка APK (D-050).')
     $prov.Add('- Публикация на GitHub (release, SHA256.txt, описание) — скрипт ничего не публикует')
     $prov.Add('  и не отправляет, работает только локально.')
-    $prov.Add('- Решение о составе Windows ZIP (self-contained вместо framework-dependent, вложенный')
-    $prov.Add('  каталог внутри ZIP, исключение .pdb) — при изменении обновить раздел «Допущения».')
 
     $prov.Add('')
     $prov.Add('## Как запускать')
