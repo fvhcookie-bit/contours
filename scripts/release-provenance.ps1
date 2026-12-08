@@ -344,6 +344,22 @@ Android — сохраните копии проектов и установит
             Write-Warning "Android-шаг пропущен: $($androidDetails)"
         }
         else {
+            # Материалы подписи (D-050) лежат вне репозитория — в соседней с корнем
+            # репо папке contours-keystore — и не попадают в чистую копию из git
+            # archive. Копируем папку целиком в место, которое ожидает csproj
+            # (соседний с копией каталог); содержимое не логируется и не читается.
+            if ($AndroidConfiguration -eq 'Release') {
+                $signingSource = Join-Path (Split-Path -Parent $root) 'contours-keystore'
+                $signingDest = Join-Path (Split-Path -Parent $srcDir) 'contours-keystore'
+                if (Test-Path $signingSource) {
+                    Copy-Item $signingSource $signingDest -Recurse -Force
+                    $script:signingNote = 'Материалы подписи: папка contours-keystore скопирована из локального расположения владельца во временную копию (содержимое не логируется).'
+                    Write-Host '== Android: папка подписи скопирована во временную копию (содержимое не логируется)'
+                }
+                else {
+                    Write-Warning "Папка подписи не найдена: $signingSource. Release-сборка остановится на проверке ключа (D-050)."
+                }
+            }
             Write-Host "== Android: build-android.ps1 (нативные библиотеки + MAUI, $AndroidConfiguration)"
             $androidLogName = "android-$($AndroidConfiguration.ToLowerInvariant()).log"
             $androidLogPath = Join-Path $logsDir $androidLogName
@@ -417,6 +433,7 @@ Android — сохраните копии проектов и установит
     Write-Host '== Запись provenance.md'
     $now = Get-Date
     $prov = [System.Collections.Generic.List[string]]::new()
+    if ($script:signingNote) { $prov.Add($script:signingNote) }
 
     $prov.Add('# Паспорт происхождения сборки Contours')
     $prov.Add('')
