@@ -13,6 +13,8 @@ using contour::FieldState;
 using contour::Point;
 using contour::ProfilePart;
 
+constexpr double kPi = 3.14159265358979323846;
+
 ProfilePart line(Point start, Point end, std::size_t source) {
     ProfilePart part{};
     part.kind = ElementKind::Line;
@@ -220,4 +222,43 @@ TEST(ToolPathTest, ShortPerpendicularCornerIsNotMistakenForParallel) {
     EXPECT_NEAR(path[1].start.z, 0.00008, 1e-15);
     EXPECT_NEAR(path[1].end.x, 10.00013, 1e-12);
     EXPECT_NEAR(path[1].end.z, -0.00005, 1e-15);
+}
+
+// --- Переходы на дугах при коррекции на радиус пластины (D-053, D-045). ---
+
+TEST(ToolPathTest, ArcFilletProfileJoinsLieOnBothCarriers) {
+    // Профиль скругления дуга→отрезок (эталон ArcToLineRoundEtalon): дуга R5
+    // CCW, филлет R1 вокруг (−√35, −1), прямая на z = 0.
+    const double sqrt35 = std::sqrt(35.0);
+    const double removed = std::atan(1 / sqrt35) * 180 / kPi;
+    const double tinX = -5.0 * sqrt35 / 6.0, tinZ = -5.0 / 6.0;
+    const std::vector<ProfilePart> stock = {
+        arc({5, 0}, {tinX, tinZ}, {0, 0}, 5, ArcDirection::CounterClockwise, 1, 180 - removed),
+        arc({tinX, tinZ}, {-sqrt35, 0}, {-sqrt35, -1}, 1, ArcDirection::Clockwise, 2, 90 - removed),
+        line({-sqrt35, 0}, {-9, 0}, 3)};
+    std::vector<ProfilePart> path;
+    std::size_t failed = 0;
+
+    ASSERT_TRUE(contour::toolPath(stock, 0.5, false, 5, path, failed));
+    ASSERT_EQ(path.size(), 3u);
+    // Радиусы смещённых участков: дуга наружу 5.5, филлет внутрь 0.5.
+    EXPECT_DOUBLE_EQ(path[0].radius, 5.5);
+    EXPECT_DOUBLE_EQ(path[1].radius, 0.5);
+    // Стык дуга↔филлет: касание окружностей 5.5 и 0.5 вокруг центров на
+    // расстоянии 6 — точка на линии центров; плюс сдвиг T5 на (0, +R).
+    const double joinX = -5.5 * sqrt35 / 6.0, joinZ = -5.5 / 6.0 + 0.5;
+    EXPECT_NEAR(path[0].end.x, joinX, 1e-9);
+    EXPECT_NEAR(path[0].end.z, joinZ, 1e-9);
+    EXPECT_NEAR(path[1].start.x, joinX, 1e-9);
+    EXPECT_NEAR(path[1].start.z, joinZ, 1e-9);
+    // Стык на носителе дуги: на окружности R5.5 вокруг (0, 0) — в координатах
+    // пути центра (без сдвига условной вершины T5 на (0, +R)).
+    EXPECT_NEAR(std::hypot(path[0].end.x, path[0].end.z - 0.5), 5.5, 1e-9);
+    // Стык филлет↔прямая и конец траектории.
+    EXPECT_NEAR(path[1].end.x, -sqrt35, 1e-9);
+    EXPECT_NEAR(path[1].end.z, 0.0, 1e-9);
+    EXPECT_NEAR(path[2].start.x, -sqrt35, 1e-9);
+    EXPECT_NEAR(path[2].start.z, 0.0, 1e-9);
+    EXPECT_NEAR(path[2].end.x, -9.0, 1e-9);
+    EXPECT_NEAR(path[2].end.z, 0.0, 1e-9);
 }

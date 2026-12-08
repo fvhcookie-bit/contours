@@ -275,3 +275,96 @@ TEST(ToolTip, RearLatheOrientationsRelativeToCenterInRadiusCoordinates) {
     expectPoint(toolTipFromCenter({10, -5}, 0, 3).value(), {10, -5});
 }
 }  // namespace
+
+// --- Переходы на дугах при припуске (D-053, D-045). ---
+
+constexpr double kPi = 3.14159265358979323846;
+
+ProfilePart linePart(Point start, Point end, std::size_t source) {
+    ProfilePart part{};
+    part.kind = ElementKind::Line;
+    part.start = start;
+    part.end = end;
+    part.source = source;
+    return part;
+}
+
+double cross(Point a, Point b) {
+    return a.z * b.x - a.x * b.z;
+}
+
+ProfilePart arcPart(Point start, Point end, Point center, double radius, ArcDirection direction,
+                    double degrees, std::size_t source) {
+    ProfilePart part{};
+    part.kind = ElementKind::Arc;
+    part.start = start;
+    part.end = end;
+    part.radius = radius;
+    part.source = source;
+    part.arc.i = {center.x, FieldState::Given};
+    part.arc.k = {center.z, FieldState::Given};
+    part.arc.b2 = {degrees, FieldState::Given};
+    part.arc.direction = direction;
+    return part;
+}
+
+// Профиль фаски на дуге (эталон ArcToLineChamferEtalon): подход, дуга R5 CCW
+// с зеркальной фаской F=1, исходящий отрезок.
+std::vector<ProfilePart> arcChamferStock() {
+    const double px = -5.0 * std::cos(0.2), pz = -5.0 * std::sin(0.2);
+    const double qx = -5.0 * (std::cos(0.2) + std::sin(0.2));
+    return {{ElementKind::Point, {0, 0}, {0, 0}, {}, 0, 0},
+            linePart({0, 0}, {5, 0}, 1),
+            arcPart({5, 0}, {px, pz}, {0, 0}, 5, ArcDirection::CounterClockwise,
+                    180 - 0.2 * 180 / kPi, 2),
+            linePart({px, pz}, {qx, 0}, 2),
+            linePart({qx, 0}, {-9, 0}, 3)};
+}
+
+// Осевой припуск переносит весь профиль, включая переход, на (dx, dz);
+// исходные части не меняются.
+TEST(Allowance, ArcChamferProfileTranslatesWithAxesAllowance) {
+    const auto input = arcChamferStock();
+    const double px = -5.0 * std::cos(0.2), pz = -5.0 * std::sin(0.2);
+    const double qx = -5.0 * (std::cos(0.2) + std::sin(0.2));
+    std::vector<Allowance> settings(input.size(), {AllowanceMode::Axes, 0.2, 0.1});
+    std::vector<ProfilePart> result;
+    std::size_t failed = 0;
+    ASSERT_TRUE(offsetProfile(input, settings, result, failed));
+    ASSERT_EQ(result.size(), input.size());
+    expectPoint(result[0].end, {0.2, 0.1});
+    expectPoint(result[1].end, {5.2, 0.1});
+    expectPoint(result[2].end, {px + 0.2, pz + 0.1});
+    expectPoint(result[3].end, {qx + 0.2, 0.1});
+    expectPoint(result[4].end, {-8.8, 0.1});
+    expectPoint(input[2].end, {px, pz});
+}
+
+// Нормальный припуск на источник дуги: радиус дуги растёт при сохранении
+// центра, стык дуга↔фаска остаётся на обоих носителях (инвариант F-01),
+// профиль непрерывен.
+TEST(Allowance, ArcChamferNormalAllowanceKeepsJoinOnBothCarriers) {
+    const auto input = arcChamferStock();
+    const double px = -5.0 * std::cos(0.2), pz = -5.0 * std::sin(0.2);
+    std::vector<Allowance> settings(input.size(), original);
+    // Обход подходит к дуге сверху и уходит на -Z: наружная сторона справа.
+    settings[2] = {AllowanceMode::Normal, -0.5, 0};
+    std::vector<ProfilePart> result;
+    std::size_t failed = 0;
+    ASSERT_TRUE(offsetProfile(input, settings, result, failed));
+    ASSERT_EQ(result.size(), input.size());
+    for (std::size_t i = 1; i < result.size(); ++i)
+        expectPoint(result[i].start, result[i - 1].end);
+    // Дуга: центр сохранён, радиус 5.5.
+    EXPECT_NEAR(result[2].radius, 5.5, 1e-9);
+    expectPoint({result[2].arc.i.value, result[2].arc.k.value}, {0, 0});
+    // Стык дуга↔фаска на носителе дуги.
+    const Point join = result[3].start;
+    EXPECT_NEAR(std::hypot(join.x, join.z), 5.5, 1e-7);
+    // ... и на носителе фаски: прямая через P, смещённая на −0.5·лево-нормаль.
+    const Point direction{-std::sqrt(0.5), std::sqrt(0.5)};
+    const Point left{direction.z, -direction.x};
+    const Point origin{px - 0.5 * left.x, pz - 0.5 * left.z};
+    const double deviation = cross(direction, {join.x - origin.x, join.z - origin.z});
+    EXPECT_NEAR(std::abs(deviation), 0.0, 1e-7);
+}
