@@ -1,0 +1,156 @@
+# CI для репозитория Contours — серверные гейты (закрытие Q-15/H6, аудиты
+# 2026-11-20 / 2026-12-07) и покрытие .NET проверками стиля (В2, аудит
+# 2026-11-28, расхождение №2).
+#
+# Покрытие гейтов стандарта:
+#   Q-04  сборка ядра + CTest (аналог scripts/build.ps1 -Build -Test;
+#         скрипт в CI не используется — он привязан к локальному пути VS,
+#         здесь штатные инструменты раннера)
+#   Q-01  clang-format --dry-run по core/ и tests/ (аналог scripts/lint.ps1)
+#   Q-02  clang-tidy по core/ (нужен compile_commands.json — его создаёт
+#         шаг конфигурации CMake; чистая сборка = чистый прогон Q-02)
+#   Q-07  scripts/security-check.ps1 (как в check.ps1)
+#   В2    dotnet build WPF без предупреждений (-warnaserror) и EditorCheck;
+#         dotnet format --verify-no-changes — МЯГКИЙ гейт (continue-on-error),
+#         до первого решения владельца (см. audits/delegated/2026-12-07/ci_setup_checklist.md)
+#
+# Секреты НЕ требуются: checkout использует неявный GITHUB_TOKEN (без явного
+# declarations прав), остальное — публичные источники и штатные инструменты.
+#
+# Примечание: шаги ниже соответствуют локальным командам, проверенным
+# вручную 2026-12-08 (см. отчёт в audits/delegated/2026-12-07/).
+# Неопределённость до первого прогона: версия LLVM/SDK на образе раннера —
+# места проверки перечислены в памятке владельцу.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: # ручной запуск из Actions — для проверки без PR
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Q-07: секреты и запрещённые файлы. Быстрый независимый гейт.
+  security-gate:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Q-07 — secrets & forbidden files (scripts/security-check.ps1)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/security-check.ps1
+
+  # Ядро + .NET-гейты. Порядок обязателен: WPF и EditorCheck требуют
+  # build/contour.dll (CopyKernelDll в ContoursApp.csproj), поэтому ядро
+  # собирается первым в том же job'е (без передачи артефактов).
+  windows-build-gate:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Активирует MSVC (cl.exe, include/lib) для генератора Ninja.
+      # Широко используемое действие; альтернатива — явный vcvarsall.bat
+      # по пути установленного на раннере VS (проверить при первом прогоне).
+      - name: MSVC environment (x64) for CMake + Ninja
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # Экспорт compile_commands.json обязателен: иначе Q-02 не выполним
+      # (находка аудита 2026-12-07 — штатный check.ps1 падал без него).
+      - name: Configure CMake (Ninja, Debug, compile_commands.json)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build kernel (Q-04)
+        run: cmake --build build --parallel
+
+      # FetchContent скачает googletest v1.14.0 с github.com (сеть раннера).
+      - name: CTest (Q-04)
+        run: ctest --test-dir build --output-on-failure
+
+      # Q-01. Список файлов — как в scripts/lint.ps1 (core/*.h, core/*.cpp,
+      # tests/*.cpp). LLVM предустановлен на windows-образах раннера;
+      # при отсутствии — добавить шаг установки (см. памятку).
+      - name: Q-01 — clang-format --dry-run (core + tests)
+        run: |
+          $cf = Get-Command clang-format.exe -ErrorAction SilentlyContinue
+          if ($cf) { $clangFormat = $cf.Source }
+          elseif (Test-Path 'C:\Program Files\LLVM\bin\clang-format.exe') { $clangFormat = 'C:\Program Files\LLVM\bin\clang-format.exe' }
+          else { Write-Error 'clang-format.exe не найден на раннере: образ изменился. Установите LLVM (например: choco install llvm) и перезапустите.'; exit 1 }
+          & $clangFormat --version
+          $files = @(Get-ChildItem core/*.h, core/*.cpp, tests/*.cpp | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { Write-Error 'Не найдены исходники core/ и tests/.'; exit 1 }
+          Write-Host "Q-01: файлов в проверке: $($files.Count)"
+          & $clangFormat --dry-run -Werror @files
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error 'Q-01 провален: файлы не соответствуют .clang-format. Исправление: pwsh -NoProfile -File scripts/lint.ps1 -Fix'
+            exit 1
+          }
+          Write-Host 'Q-01 пройден: диф форматирования пуст.'
+
+      # Q-02. Логика как в scripts/lint.ps1: находки = строки с
+      # warning:/error:, исключения уже перечислены в .clang-tidy.
+      - name: Q-02 — clang-tidy (core)
+        run: |
+          $ct = Get-Command clang-tidy.exe -ErrorAction SilentlyContinue
+          if ($ct) { $clangTidy = $ct.Source }
+          elseif (Test-Path 'C:\Program Files\LLVM\bin\clang-tidy.exe') { $clangTidy = 'C:\Program Files\LLVM\bin\clang-tidy.exe' }
+          else { Write-Error 'clang-tidy.exe не найден на раннере: образ изменился. Установите LLVM (например: choco install llvm) и перезапустите.'; exit 1 }
+          & $clangTidy --version | Select-Object -First 2
+          if (-not (Test-Path 'build/compile_commands.json')) { Write-Error 'Нет build/compile_commands.json: шаг Configure CMake не отработал.'; exit 1 }
+          $cppFiles = @(Get-ChildItem core/*.cpp | ForEach-Object { $_.FullName })
+          Write-Host "Q-02: файлов в анализе: $($cppFiles.Count)"
+          $output = & $clangTidy --p=build --header-filter='core/.*' @cppFiles 2>&1
+          $findings = @($output | Where-Object { $_ -match 'warning:|error:' })
+          if ($findings.Count -gt 0) {
+            $findings | ForEach-Object { Write-Host $_ }
+            Write-Error 'Q-02 провален: находки clang-tidy. Код исправлять, а не предупреждение (F2); исключение — только с записью причины в .clang-tidy.'
+            exit 1
+          }
+          Write-Host "Q-02 пройден: находок в $($cppFiles.Count) файлах ядра — 0."
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Restore отдельно, без -warnaserror: предупреждения NuGet не должны
+      # ломать гейт компиляции (в проекте нет PackageReference, restore
+      # локальный, но остаётся независимым от предупреждений компилятора).
+      - name: Restore NuGet (WPF app)
+        run: dotnet restore app/ContoursApp
+
+      # В2/аудит 2026-12-07: сборка WPF должна быть без предупреждений.
+      - name: Build WPF app (0 предупреждений — гейт)
+        run: dotnet build app/ContoursApp -c Debug --no-restore -warnaserror
+
+      # Логические тесты мобильного редактора (55 проверок).
+      - name: EditorCheck (android editor logic, 55 checks)
+        run: dotnet run --project tests/android-editor/EditorCheck.csproj
+
+      # В2: стиль .NET-кода. МЯГКИЙ гейт: continue-on-error — первый прогон
+      # почти наверняка покажет существующие отклонения (аудит 2026-11-28 В2
+      # нашёл их уже тогда). Владелец решает: один раз прогнать
+      # `dotnet format` локально и закоммитить нормализацию, после чего
+      # убрать continue-on-error и сделать шаг блокирующим. Подробности —
+      # audits/delegated/2026-12-07/ci_setup_checklist.md
+      - name: dotnet format --verify-no-changes (В2, мягкий гейт)
+        continue-on-error: true
+        run: |
+          dotnet format app/ContoursApp/ContoursApp.csproj --verify-no-changes
+          if ($LASTEXITCODE -ne 0) { Write-Host '::warning::dotnet format: есть отклонения в app/ContoursApp (В2). Решение владельца: форматировать один раз или ослабить шаг.' }
+          dotnet format tests/android-editor/EditorCheck.csproj --verify-no-changes
+          if ($LASTEXITCODE -ne 0) { Write-Host '::warning::dotnet format: есть отклонения в tests/android-editor (В2). Решение владельца: форматировать один раз или ослабить шаг.' }
