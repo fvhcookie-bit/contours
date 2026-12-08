@@ -11,4 +11,7 @@
     <None Include="../../build/contour.dll" Link="contour.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup><Compile Include="../../app/Shared/AllowancePreviewSettings.cs" /></ItemGroup>
+  <ItemGroup>
+    <None Include="fixtures/*.contour" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

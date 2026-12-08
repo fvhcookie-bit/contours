@@ -1,0 +1,19 @@
+{
+  "Version": 1,
+  "Blocks": [
+    {
+      "Input": {
+        "Kind": 0,
+        "X": { "Value": 10, "State": 1 },
+        "Z": { "Value": 0, "State": 1 }
+      }
+    },
+    {
+      "Input": {
+        "Kind": 1,
+        "X": { "Value": 20, "State": 1 },
+        "Z": { "Value": -10, "State": 1 }
+      }
+    }
+  ]
+}

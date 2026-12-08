@@ -7,6 +7,78 @@ static void Check(bool ok, string message)
     if (!ok) throw new Exception(message);
     Console.WriteLine(message);
 }
+static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", name);
+static (CcProfilePart[] Profile, string[] Output) ReplayDirect(ContourDocument document)
+{
+    using var contour = new SafeContour();
+    for (int i = 0; i < document.Blocks.Count; i++)
+    {
+        var block = document.Blocks[i].Input;
+        if ((CcAppendResult)contour.Append(ref block) != CcAppendResult.Ok)
+            throw new InvalidDataException($"Прямой replay не принял блок №{i + 1}.");
+    }
+    var output = Enumerable.Range(0, contour.OutputCountScaled(2))
+        .Select(i => contour.OutputLineScaled(i, 2)).ToArray();
+    return (contour.Profile(), output);
+}
+static bool SamePart(CcProfilePart a, CcProfilePart b) =>
+    a.Kind == b.Kind && a.Direction == b.Direction && a.Source == b.Source &&
+    a.Start.X == b.Start.X && a.Start.Z == b.Start.Z &&
+    a.End.X == b.End.X && a.End.Z == b.End.Z &&
+    a.Center.X == b.Center.X && a.Center.Z == b.Center.Z && a.Radius == b.Radius;
+static bool SameParts(IEnumerable<CcProfilePart> first, IEnumerable<CcProfilePart> second) =>
+    first.Zip(second).All(pair => SamePart(pair.First, pair.Second)) &&
+    first.Count() == second.Count();
+
+// This is a same-machine logic smoke test; it does not exercise an Android emulator or device.
+var exchange = ContourDocument.Read(Fixture("exchange-profile.contour"));
+using var exchangeReplay = ProjectReplay.Build(exchange);
+var directReplay = ReplayDirect(exchange);
+var replayProfile = exchangeReplay.Profile();
+var replayOutput = Enumerable.Range(0, exchangeReplay.OutputCountScaled(2))
+    .Select(i => exchangeReplay.OutputLineScaled(i, 2)).ToArray();
+Check(SameParts(directReplay.Profile, replayProfile) &&
+      directReplay.Output.SequenceEqual(replayOutput),
+    "Обмен .contour: прямой C ABI и ProjectReplay дают одинаковый профиль и P/R");
+
+string exchangeText = exchange.Encode();
+string exchangePath = Path.Combine(Path.GetTempPath(), $"contours-exchange-{Guid.NewGuid():N}.contour");
+try
+{
+    exchange.Write(exchangePath);
+    var roundTrip = ContourDocument.Read(exchangePath);
+    using var roundTripReplay = ProjectReplay.Build(roundTrip);
+    Check(roundTrip.AllowanceChoices is { Length: 1 } choices && choices[0] == 0 &&
+          roundTrip.Encode() == exchangeText &&
+          SameParts(roundTripReplay.Profile(), exchangeReplay.Profile()),
+        "Обмен .contour: цикл сохраняет профиль и AllowanceChoices");
+}
+finally { if (File.Exists(exchangePath)) File.Delete(exchangePath); }
+
+var legacy = ContourDocument.Read(Fixture("exchange-legacy.contour"));
+using var legacyReplay = ProjectReplay.Build(legacy);
+Check(legacy.AllowanceChoices == null && legacyReplay.OutputLineScaled(1, 2) == "P2 - X40.000 Z-10.000",
+    "Обмен .contour: старый файл без AllowanceChoices загружается");
+
+var contradictory = new ContourDocument { Version = 1, Blocks = [
+    new ProjectBlock { Input = new CcBlock { Kind = 0, X = Given(5), Z = Given(0) } },
+    new ProjectBlock { Input = new CcBlock { Kind = 1, X = Given(5), Z = Given(-10),
+        Line = new CcLineInput { Length = Given(99) } } }
+] };
+bool directPathRejected;
+using (var direct = new SafeContour())
+{
+    var firstBlock = contradictory.Blocks[0].Input;
+    var secondBlock = contradictory.Blocks[1].Input;
+    directPathRejected = (CcAppendResult)direct.Append(ref firstBlock) == CcAppendResult.Ok &&
+        (CcAppendResult)direct.Append(ref secondBlock) == CcAppendResult.Contradiction;
+}
+bool replayRejected;
+try { using var rejectedReplay = ProjectReplay.Build(contradictory); replayRejected = false; }
+catch (InvalidDataException) { replayRejected = true; }
+Check(directPathRejected && replayRejected,
+    "Обмен .contour: противоречивая длина отклоняется обоими путями");
+
 var empty = new ContourDocument { Version = 1, Blocks = [] };
 var point = new CcBlock { Kind = 0, X = Given(5), Z = Given(0) };
 var first = await BlockTransaction.Apply(empty, 0, point, Unexpected) ?? throw new Exception();
