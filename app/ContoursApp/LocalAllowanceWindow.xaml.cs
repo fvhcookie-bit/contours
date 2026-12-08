@@ -6,9 +6,11 @@ namespace ContoursApp;
 public partial class LocalAllowanceWindow : Window
 {
     internal BlockAllowance? Value { get; private set; }
+    private readonly bool diameter;
 
-    internal LocalAllowanceWindow(BlockAllowance? initial)
+    internal LocalAllowanceWindow(BlockAllowance? initial, bool diameter)
     {
+        this.diameter = diameter;
         InitializeComponent();
         Enabled.IsChecked = initial != null;
         Normal.IsChecked = initial?.Normal == true;
@@ -18,12 +20,12 @@ public partial class LocalAllowanceWindow : Window
             bool normal = Normal.IsChecked == true;
             Side.Visibility = normal ? Visibility.Visible : Visibility.Collapsed;
             ZLabel.Visibility = ZValue.Visibility = normal ? Visibility.Collapsed : Visibility.Visible;
-            DistanceLabel.Text = normal ? "Расстояние по нормали, мм" : "X, мм (на радиус)";
+            DistanceLabel.Text = normal ? "Расстояние по нормали, мм" : diameter ? "X, мм (на диаметр)" : "X, мм (на радиус)";
         }
         Normal.Checked += (_, _) => { Enabled.IsChecked = true; UpdateMode(); };
         Normal.Unchecked += (_, _) => UpdateMode();
         UpdateMode();
-        XValue.Text = (initial is { Normal: true } ? Math.Abs(initial.X) : initial?.X ?? 0).ToString("R", CultureInfo.InvariantCulture);
+        XValue.Text = (initial is { Normal: true } ? Math.Abs(initial.X) : (initial?.X ?? 0) * (diameter ? 2 : 1)).ToString("R", CultureInfo.InvariantCulture);
         ZValue.Text = (initial?.Z ?? 0).ToString("R", CultureInfo.InvariantCulture);
         XValue.TextChanged += (_, _) => Enabled.IsChecked = true;
         ZValue.TextChanged += (_, _) => Enabled.IsChecked = true;
@@ -51,7 +53,7 @@ public partial class LocalAllowanceWindow : Window
         try
         {
             Value = normal ? BlockAllowance.AlongNormal(x, Side.SelectedIndex == 0)
-                           : new BlockAllowance { X = x, Z = z };
+                           : new BlockAllowance { X = x / (diameter ? 2 : 1), Z = z };
         }
         catch (FormatException ex) { Error.Text = ex.Message; return; }
         DialogResult = true;

@@ -118,7 +118,7 @@ public partial class MainWindow : Window
         int index = BlocksList.SelectedIndex;
         if (index < 0 || index >= contour.Size) { ResultText.Text = "Выберите блок контура."; return; }
         var initial = blockAllowances.GetValueOrDefault(index);
-        var dialog = new LocalAllowanceWindow(initial) { Owner = this };
+        var dialog = new LocalAllowanceWindow(initial, endSettings.Diameter) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         var updated = dialog.Value;
         if (updated != null)

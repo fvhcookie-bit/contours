@@ -8,6 +8,8 @@ internal sealed class ContourDocument
 {
     public required int Version { get; init; }
     public required List<ProjectBlock> Blocks { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? AllowanceChoices { get; set; }
     [JsonIgnore]
     public EndSettings End { get; set; } = new();
 
@@ -66,6 +68,8 @@ internal sealed class ContourDocument
             Validate(entry.Input);
             entry.Allowance?.Validate();
         }
+        if (document.AllowanceChoices?.Any(choice => choice < -1) == true)
+            throw new InvalidDataException("Повреждена запись о выборе припуска.");
         document.End.Validate();
         if (document.Pending is CcBlock draft) Validate(draft);
         return document;

@@ -53,7 +53,7 @@ internal sealed class Viewer : ContentPage
         outputChoice.SelectedIndexChanged += (_, _) =>
         {
             jointChoices.Clear();
-            allowanceSelections.Clear();
+            RestoreAllowanceChoices();
             int result = outputChoice.SelectedIndex;
             if (result != 0) RefreshAllowanceOutput(result == 2);
             else { listing.Text = originalText; previewNote.IsVisible = false; }
@@ -129,6 +129,13 @@ internal sealed class Viewer : ContentPage
     private string originalText = "";
     private string allowanceText = "";
 
+    private void RestoreAllowanceChoices()
+    {
+        allowanceSelections.Clear();
+        if (document.AllowanceChoices is { } choices)
+            for (int i = 0; i < choices.Length; i++) allowanceSelections.Select(i, choices[i]);
+    }
+
     private async Task OpenEndSettings()
     {
         await Navigation.PushModalAsync(new MachiningSettingsPage(document.End, settings =>
@@ -164,7 +171,12 @@ internal sealed class Viewer : ContentPage
             {
                 int index = i;
                 var button = MobileButtons.Create(AllowanceSelections.Label(i, choice.Points[i]));
-                button.Clicked += (_, _) => { allowanceSelections.Select(choice.Boundary, index); RefreshAllowanceOutput(tool); };
+                button.Clicked += (_, _) =>
+                {
+                    allowanceSelections.Select(choice.Boundary, index);
+                    document.AllowanceChoices = allowanceSelections.Values;
+                    RefreshAllowanceOutput(tool);
+                };
                 jointChoices.Add(button);
             }
         }
@@ -294,6 +306,7 @@ internal sealed class Viewer : ContentPage
             if (candidate == null) return false;
             bool changed = candidate.Blocks[index].Allowance != allowance;
             candidate.Blocks[index].Allowance = allowance;
+            candidate.AllowanceChoices = document.AllowanceChoices;
             Install(candidate, filename.Text == "Откройте проект .contour" ? "Новый контур" : filename.Text, index);
             if (changed) outputChoice.SelectedIndex = 1;
             if (adding) index++;
@@ -306,9 +319,10 @@ internal sealed class Viewer : ContentPage
     private void Install(ContourDocument candidate, string? title, int selected = -1)
     {
         var previousResult = outputChoice.SelectedIndex;
+        document = candidate;
         using var contour = ProjectReplay.Build(candidate);
         var parts = contour.Profile();
-        allowanceSelections.Clear();
+        RestoreAllowanceChoices();
         jointChoices.Clear();
         var lines = Enumerable.Range(0, contour.OutputCountScaled(2)).Select(i => contour.OutputLineScaled(i, 2));
         var text = string.Join(Environment.NewLine, lines);
@@ -358,7 +372,6 @@ internal sealed class Viewer : ContentPage
         drawing.Viewport = new();
         listing.Text = text;
         originalText = text;
-        document = candidate;
         selectedBlock = selected;
         outputChoice.SelectedIndex = previousResult;
         if (previousResult != 0) RefreshAllowanceOutput(previousResult == 2);

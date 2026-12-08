@@ -27,7 +27,9 @@ public partial class MainWindow
                 EndChoice = chosenVariantByIndex.TryGetValue(i, out int end) ? end : null,
                 CenterChoice = chosenArcCenterByIndex.TryGetValue(i, out int center) ? center : null
             });
-        return new ContourDocument { Version = 1, Blocks = blocks, Pending = pendingInput, End = endSettings };
+        return new ContourDocument { Version = 1, Blocks = blocks,
+            AllowanceChoices = allowanceSelections.Values.Length == 0 ? null : allowanceSelections.Values,
+            Pending = pendingInput, End = endSettings };
     }
 
     private void UpdateProjectTitle()
@@ -119,6 +121,9 @@ public partial class MainWindow
         ExitEditMode();
         contour.Dispose(); contour = replacement;
         ResetAllowancePreview();
+        allowanceSelections.Clear();
+        if (document.AllowanceChoices is { } choices)
+            for (int i = 0; i < choices.Length; i++) allowanceSelections.Select(i, choices[i]);
         chosenVariantByIndex.Clear(); chosenArcCenterByIndex.Clear();
         blockAllowances.Clear();
         for (int i = 0; i < document.Blocks.Count; i++)
