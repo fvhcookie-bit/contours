@@ -3,6 +3,8 @@
 
 #include "core/output.h"
 
+#include <cmath>
+
 using contour::AppendResult;
 using contour::Contour;
 using contour::Element;
@@ -12,6 +14,8 @@ using contour::FieldState;
 using contour::formatContour;
 
 namespace {
+
+constexpr double kPi = 3.14159265358979323846;
 
 Field given(double value) {
     Field field;
@@ -33,6 +37,19 @@ Element lineToEnd(double x, double z) {
     block.kind = ElementKind::Line;
     block.x = given(x);
     block.z = given(z);
+    return block;
+}
+
+Element arcToEnd(double x, double z, double radius, double i, double k,
+                 contour::ArcDirection direction) {
+    Element block;
+    block.kind = ElementKind::Arc;
+    block.x = given(x);
+    block.z = given(z);
+    block.radius = given(radius);
+    block.arc.i = given(i);
+    block.arc.k = given(k);
+    block.arc.direction = direction;
     return block;
 }
 
@@ -238,6 +255,97 @@ TEST(Output, MirrorChamferBuildsOnClockwiseTurn) {
     EXPECT_NEAR(profile->at(2).end.z, 10, 1e-12);
     EXPECT_EQ(c.block(1).z.value, 10);
     EXPECT_EQ(formatContour(c).at(2), "P3 - X-2.000 Z10.000");
+}
+
+// --- Эталоны переходов на дугах (D-053, §6.5 V1–V7): координаты P/Q,
+// остаточный обход b2 обрезанных дуг. ---
+
+// Дуга→отрезок, зеркальная фаска: катет по дуге (0.2 рад), остаток b2.
+TEST(Output, ArcToLineChamferEtalon) {
+    Contour c;
+    ASSERT_EQ(c.append(point(5, 0)), AppendResult::Ok);
+    Element arc = arcToEnd(-5, 0, 5, 0, 0, contour::ArcDirection::CounterClockwise);
+    arc.transition = {contour::TransitionKind::Chamfer, 1, 0};
+    ASSERT_EQ(c.append(arc), AppendResult::Ok);
+    ASSERT_EQ(c.append(lineToEnd(-9, 0)), AppendResult::Ok);
+    const auto profile = contour::buildProfile(c);
+    ASSERT_TRUE(profile);
+    ASSERT_EQ(profile->size(), 4u);
+    EXPECT_NEAR(profile->at(1).end.x, -5 * std::cos(0.2), 1e-9);
+    EXPECT_NEAR(profile->at(1).end.z, -5 * std::sin(0.2), 1e-9);
+    ASSERT_TRUE(profile->at(1).arc.b2.hasValue());
+    EXPECT_NEAR(profile->at(1).arc.b2.value, 180 - 0.2 * 180 / kPi, 1e-8);
+    EXPECT_NEAR(profile->at(2).end.x, -5 * (std::cos(0.2) + std::sin(0.2)), 1e-9);
+    EXPECT_NEAR(profile->at(2).end.z, 0, 1e-9);
+    EXPECT_EQ(c.block(1).x.value, -5);  // теоретическая вершина сохранена
+}
+
+// Отрезок→дуга: фаска в ближайший корень на носителе, остаток b2 дуги.
+TEST(Output, LineToArcChamferEtalon) {
+    Contour c;
+    ASSERT_EQ(c.append(point(-9, 0)), AppendResult::Ok);
+    Element line = lineToEnd(-5, 0);
+    line.transition = {contour::TransitionKind::Chamfer, 1, 0};
+    ASSERT_EQ(c.append(line), AppendResult::Ok);
+    ASSERT_EQ(c.append(arcToEnd(5, 0, 5, 0, 0, contour::ArcDirection::CounterClockwise)),
+              AppendResult::Ok);
+    const auto profile = contour::buildProfile(c);
+    ASSERT_TRUE(profile);
+    ASSERT_EQ(profile->size(), 4u);
+    EXPECT_NEAR(profile->at(1).end.x, -6, 1e-12);  // P = B − F·u
+    EXPECT_NEAR(profile->at(2).end.x, -3 - std::sqrt(3.5), 1e-9);
+    EXPECT_NEAR(profile->at(2).end.z, 3 - std::sqrt(3.5), 1e-9);
+    // Остаток: 90° + угол корня Q от вершины (atan отношения координат Q).
+    const double remaining =
+        90.0 + std::atan((3.0 + std::sqrt(3.5)) / (3.0 - std::sqrt(3.5))) * 180.0 / kPi;
+    ASSERT_TRUE(profile->at(3).arc.b2.hasValue());
+    EXPECT_NEAR(profile->at(3).arc.b2.value, remaining, 1e-8);
+    EXPECT_NEAR(profile->at(3).end.x, 5, 1e-12);
+}
+
+// Терминальная фаска после дуги (D-046): катет по дуге, Q на луче выхода.
+TEST(Output, TerminalChamferAfterArcEtalon) {
+    Contour c;
+    ASSERT_EQ(c.append(point(5, 0)), AppendResult::Ok);
+    ASSERT_EQ(c.append(arcToEnd(-5, 0, 5, 0, 0, contour::ArcDirection::CounterClockwise)),
+              AppendResult::Ok);
+    ASSERT_TRUE(c.setEnd({contour::TransitionKind::Chamfer, 1, 1}));
+    const auto profile = contour::buildProfile(c);
+    ASSERT_TRUE(profile);
+    ASSERT_EQ(profile->size(), 3u);
+    EXPECT_NEAR(profile->at(1).end.x, -5 * std::cos(0.2), 1e-9);
+    ASSERT_TRUE(profile->at(1).arc.b2.hasValue());
+    EXPECT_NEAR(profile->at(1).arc.b2.value, 180 - 0.2 * 180 / kPi, 1e-8);
+    EXPECT_NEAR(profile->at(2).end.x, -5 * (std::cos(0.2) - std::sin(0.2)), 1e-9);
+    EXPECT_NEAR(profile->at(2).end.z, 0, 1e-9);
+}
+
+// Скругление дуга→отрезок: центр (−√35, −1), касания на обоих носителях,
+// остаток b2 дуги и длина филлет-дуги R·80.406°.
+TEST(Output, ArcToLineRoundEtalon) {
+    Contour c;
+    ASSERT_EQ(c.append(point(5, 0)), AppendResult::Ok);
+    Element arc = arcToEnd(-5, 0, 5, 0, 0, contour::ArcDirection::CounterClockwise);
+    arc.transition = {contour::TransitionKind::Round, 1, 0};
+    ASSERT_EQ(c.append(arc), AppendResult::Ok);
+    ASSERT_EQ(c.append(lineToEnd(-9, 0)), AppendResult::Ok);
+    const auto profile = contour::buildProfile(c);
+    ASSERT_TRUE(profile);
+    ASSERT_EQ(profile->size(), 4u);
+    const double sqrt35 = std::sqrt(35.0);
+    EXPECT_NEAR(profile->at(1).end.x, -5 * sqrt35 / 6, 1e-9);
+    EXPECT_NEAR(profile->at(1).end.z, -5.0 / 6, 1e-9);
+    ASSERT_TRUE(profile->at(1).arc.b2.hasValue());
+    EXPECT_NEAR(profile->at(1).arc.b2.value, 180 - std::atan(1 / sqrt35) * 180 / kPi, 1e-8);
+    const auto &fillet = profile->at(2);
+    EXPECT_EQ(fillet.kind, ElementKind::Arc);
+    EXPECT_NEAR(fillet.arc.i.value, -sqrt35, 1e-9);
+    EXPECT_NEAR(fillet.arc.k.value, -1, 1e-9);
+    EXPECT_NEAR(fillet.end.x, -sqrt35, 1e-9);
+    EXPECT_NEAR(fillet.end.z, 0, 1e-12);
+    ASSERT_TRUE(fillet.arc.b2.hasValue());
+    EXPECT_NEAR(fillet.arc.b2.value, 90 - std::atan(1 / sqrt35) * 180 / kPi, 1e-8);
+    EXPECT_EQ(fillet.arc.direction, contour::ArcDirection::Clockwise);
 }
 
 TEST(Output, EndTrimsOnlyOutputAndRejectsImpossibleReplacement) {

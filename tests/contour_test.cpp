@@ -3,6 +3,9 @@
 #include <gtest/gtest.h>
 
 #include "core/contour.h"
+#include "core/output.h"
+
+#include <cmath>
 
 using contour::AppendResult;
 using contour::ArcDirection;
@@ -15,6 +18,8 @@ using contour::SolveStatus;
 using Variant = Contour::Variant;
 
 namespace {
+
+constexpr double kPi = 3.14159265358979323846;
 
 Field given(double value) {
     Field field;
@@ -1684,4 +1689,87 @@ TEST(Contour, TangentArcDiameterEightHasTwoDirectedEnds) {
         EXPECT_EQ(branch.block(2).z.state, FieldState::Computed);
         EXPECT_EQ(branch.block(2).x.state, FieldState::Given);
     }
+}
+
+// --- Переходы на дугах: правила состояния при добавлении (D-053). ---
+
+Element arcToEnd(double x, double z, double radius, double i, double k, ArcDirection direction) {
+    Element block;
+    block.kind = ElementKind::Arc;
+    block.x = given(x);
+    block.z = given(z);
+    block.radius = given(radius);
+    block.arc.i = given(i);
+    block.arc.k = given(k);
+    block.arc.direction = direction;
+    return block;
+}
+
+// Размер фаски больше длины дуги (5π ≈ 15.7): переход на последнем блоке
+// принимается и не применяется (решение владельца, D-053); при добавлении
+// следующего блока построение невозможно — отказ без изменения состояния.
+TEST(Contour, TransitionSizeBeyondArcLengthRejectedKeepsState) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(5, 0)), AppendResult::Ok);
+    Element arc = arcToEnd(-5, 0, 5, 0, 0, ArcDirection::CounterClockwise);
+    arc.transition = {contour::TransitionKind::Chamfer, 20, 0};
+    ASSERT_EQ(contour.append(arc), AppendResult::Ok);  // переход ещё не применяется
+    EXPECT_EQ(contour.append(lineToEnd(-9, 0)), AppendResult::InvalidTransition);
+    EXPECT_EQ(contour.size(), 2u);  // блок с переходом остался, новый не добавлен
+    // Корректный размер с тем же продолжением применяется.
+    Contour fixed;
+    ASSERT_EQ(fixed.append(point(5, 0)), AppendResult::Ok);
+    Element goodArc = arcToEnd(-5, 0, 5, 0, 0, ArcDirection::CounterClockwise);
+    goodArc.transition = {contour::TransitionKind::Chamfer, 1, 0};
+    ASSERT_EQ(fixed.append(goodArc), AppendResult::Ok);
+    ASSERT_EQ(fixed.append(lineToEnd(-9, 0)), AppendResult::Ok);
+    EXPECT_EQ(fixed.size(), 3u);
+}
+
+// Точка после блока с переходом — исходящий участок вырожден, стык не
+// построить (D-053); отрезок и дуга допустимы.
+TEST(Contour, PointAfterTransitionBlockRejected) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0, 0)), AppendResult::Ok);
+    Element line = lineToEnd(5, 0);
+    line.transition = {contour::TransitionKind::Chamfer, 1, 0};
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.append(point(5, 10)), AppendResult::InvalidTransition);
+    EXPECT_EQ(contour.size(), 2u);
+}
+
+// Касательное продолжение (поворот 0°) переход не принимает: фаске и
+// скруглению нужен ненулевой поворот (D-041/D-053).
+TEST(Contour, TangentJointRejectsTransition) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(0, 0)), AppendResult::Ok);
+    Element line = lineToEnd(5, 0);
+    line.transition = {contour::TransitionKind::Chamfer, 1, 0};
+    ASSERT_EQ(contour.append(line), AppendResult::Ok);
+    EXPECT_EQ(contour.append(lineToEnd(10, 0)), AppendResult::InvalidTransition);
+    EXPECT_EQ(contour.size(), 2u);
+}
+
+// Полный круг с фаской (D-021: конец совпадает с началом + b2 = 360°):
+// катет откладывается по дуге, остаточный обход b2 = 360° − 11.4592°,
+// переход приходит на отрезок.
+TEST(Contour, FullCircleTransitionTrimsSweep) {
+    Contour contour;
+    ASSERT_EQ(contour.append(point(5, 0)), AppendResult::Ok);
+    Element circle = arcToEnd(5, 0, 5, 0, 0, ArcDirection::CounterClockwise);
+    circle.arc.b2 = given(360);
+    circle.transition = {contour::TransitionKind::Chamfer, 1, 0};
+    ASSERT_EQ(contour.append(circle), AppendResult::Ok);
+    ASSERT_EQ(contour.append(lineToEnd(8, 0)), AppendResult::Ok);
+    const auto profile = contour::buildProfile(contour);
+    ASSERT_TRUE(profile);
+    ASSERT_EQ(profile->size(), 4u);
+    // P на круге за 0.2 рад до конца; фаска в Q на отрезке.
+    EXPECT_NEAR(profile->at(1).end.x, 5 * std::cos(0.2), 1e-9);
+    EXPECT_NEAR(profile->at(1).end.z, 5 * std::sin(0.2), 1e-9);
+    ASSERT_TRUE(profile->at(1).arc.b2.hasValue());
+    EXPECT_NEAR(profile->at(1).arc.b2.value, 360 - 0.2 * 180 / kPi, 1e-8);
+    EXPECT_NEAR(profile->at(2).end.x, 5 * (std::cos(0.2) + std::sin(0.2)), 1e-9);
+    EXPECT_NEAR(profile->at(2).end.z, 0, 1e-9);
+    EXPECT_NEAR(profile->at(3).end.x, 8, 1e-12);
 }

@@ -531,7 +531,8 @@ namespace {
 std::vector<CCProfilePart> profileParts(ContourC *handle) {
     const int count = contour_profile(handle, nullptr, 0);
     std::vector<CCProfilePart> parts(static_cast<std::size_t>(count));
-    if (count > 0) contour_profile(handle, parts.data(), count);
+    if (count > 0)
+        contour_profile(handle, parts.data(), count);
     return parts;
 }
 
@@ -725,14 +726,24 @@ TEST(ContourC, ArcToArcChamferIntersectsOutgoingCarrier) {
     const CCBlock arc2 = arcToPoint(-5.0, -5.0 * std::sqrt(2.0), 5.0, -5.0 - c, -c, CC_DIR_CCW);
     ASSERT_EQ(contour_append(handle, &arc2), CC_APPEND_OK);
 
+    // Эталон Q: ближайший положительный корень луча фаски с носителем второй
+    // дуги: s = −b + √(b² − c) для P + s·ŵ, ŵ = (1,1)/√2.
+    const double px = -5.0 * std::cos(0.2), pz = -5.0 * std::sin(0.2);
+    const double rx = px - (-5.0 - c), rz = pz - (-c);
+    const double bRoot = (rx + rz) * std::sqrt(2.0) / 2.0;
+    const double cRoot = rx * rx + rz * rz - 25.0;
+    const double s = -bRoot + std::sqrt(bRoot * bRoot - cRoot);
+    const double qx = px + s * std::sqrt(2.0) / 2.0;
+    const double qz = pz + s * std::sqrt(2.0) / 2.0;
+
     const std::vector<CCProfilePart> parts = profileParts(handle);
     ASSERT_EQ(parts.size(), 4u);
     EXPECT_EQ(parts[2].kind, CC_KIND_LINE);
-    EXPECT_NEAR(parts[2].end.x, -4.49600811, 1e-7);
-    EXPECT_NEAR(parts[2].end.z, -0.58902187, 1e-7);
+    EXPECT_NEAR(parts[2].end.x, qx, 1e-9);
+    EXPECT_NEAR(parts[2].end.z, qz, 1e-9);
     EXPECT_EQ(parts[3].kind, CC_KIND_ARC);
-    EXPECT_NEAR(parts[3].start.x, -4.49600811, 1e-7);
-    EXPECT_NEAR(parts[3].start.z, -0.58902187, 1e-7);
+    EXPECT_NEAR(parts[3].start.x, qx, 1e-9);
+    EXPECT_NEAR(parts[3].start.z, qz, 1e-9);
     EXPECT_NEAR(parts[3].end.x, -5.0, 1e-12);
     contour_destroy(handle);
 }
