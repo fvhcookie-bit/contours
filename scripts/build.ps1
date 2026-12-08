@@ -30,9 +30,10 @@ if (-not (Test-Path $ninja)) { throw "Не найден ninja: $ninja" }
 # Используем cmd, так как vcvarsall.bat задаёт переменные окружения для текущего процесса.
 $vcvarsCmd = "`"$vcvars`" x64 >nul && "
 
-if ($Configure -or -not (Test-Path (Join-Path $buildDir "build.ninja"))) {
+if ($Configure -or -not (Test-Path (Join-Path $buildDir "build.ninja")) -or
+    -not (Test-Path (Join-Path $buildDir "compile_commands.json"))) {
     Write-Host '== Конфигурация CMake =='
-    $cmd = "$vcvarsCmd `"$cmake`" -S `"$root`" -B `"$buildDir`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Debug"
+    $cmd = "$vcvarsCmd `"$cmake`" -S `"$root`" -B `"$buildDir`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
     & cmd.exe /c $cmd
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
