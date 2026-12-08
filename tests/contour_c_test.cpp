@@ -5,6 +5,8 @@
 
 #include "core/contour.h"
 
+#include <cmath>
+#include <string>
 #include <vector>
 
 namespace {
@@ -43,6 +45,50 @@ std::string outputLine(ContourC *handle, int index) {
     std::vector<char> buffer(static_cast<std::size_t>(length) + 1);
     EXPECT_EQ(contour_output_line(handle, index, buffer.data(), length + 1), length);
     return std::string(buffer.data());
+}
+
+CCBlock arcToPoint(double x, double z, double radius, double i, double k, int direction) {
+    CCBlock block = arcTo(x, z, radius);
+    block.arc.i = given(i);
+    block.arc.k = given(k);
+    block.arc.direction = direction;
+    return block;
+}
+
+// Результат вызова contour_machining_result в два прохода: сначала размеры
+// (оба буфера NULL), затем данные. Припуски всех блоков нулевые.
+struct MachiningCall {
+    int status = -1;
+    int part_count = -1;
+    int text_bytes = -1;
+    int failed_source = -99;
+    std::vector<CCProfilePart> parts;
+    std::string text;
+};
+
+MachiningCall machining(ContourC *handle, double tool_radius, int tool_left, int tool_tip,
+                        int scale_x) {
+    MachiningCall call;
+    const int count = contour_size(handle);
+    const std::vector<CCAllowance> allowances(static_cast<std::size_t>(count),
+                                              CCAllowance{0.0, 0.0, CC_ALLOWANCE_AXES});
+    CCAllowanceIntersectionChoice choice{};
+    call.status = contour_machining_result(
+        handle, allowances.data(), count, nullptr, 0, tool_radius, tool_left, tool_tip, scale_x,
+        nullptr, 0, nullptr, 0, &call.part_count, &call.text_bytes, &call.failed_source, &choice);
+    if (call.status != CC_RESULT_OK)
+        return call;
+    const int part_count = call.part_count;
+    const int text_bytes = call.text_bytes;
+    call.parts.resize(static_cast<std::size_t>(part_count));
+    std::vector<char> buffer(static_cast<std::size_t>(text_bytes), '\0');
+    call.status = contour_machining_result(
+        handle, allowances.data(), count, nullptr, 0, tool_radius, tool_left, tool_tip, scale_x,
+        call.parts.data(), part_count, buffer.data(), text_bytes, &call.part_count,
+        &call.text_bytes, &call.failed_source, &choice);
+    if (call.text_bytes > 0)
+        call.text.assign(buffer.data());
+    return call;
 }
 
 }  // namespace
@@ -306,4 +352,172 @@ TEST(ContourC, TangencyCoexistsWithOriginalBlockApi) {
     EXPECT_EQ(contour_joint_block_given(handle, 2).block.arc.k.state, CC_FIELD_UNSET);
     EXPECT_NEAR(contour_block(handle, 2).arc.k.value, -2, 1e-8);
     contour_destroy(handle);
+}
+
+// --- Воспроизводящие тесты находок аудита 2026-12-07 (F-01, F-02, F-03). ---
+
+// F-01: некасательный стык дуга→линия. Контрольный пример аудита: точка
+// (15,0), CCW-дуга до (10,-5) с центром (10,0), линия до (17,-5); припуск 0,
+// R1, справа, T5. Корни пересечения обязаны строиться вдоль единичного
+// направления линии, а стык — лежать на обоих носителях. Ожидание: центр
+// смещённой дуги (10,1), радиус 6, линия на Z=-3, стык (14.472135955,-3);
+// в листе R2 - X28.944 Z-3.000.
+TEST(ContourC, ToolRadiusArcToLineJoinLiesOnBothCarriers) {
+    ContourC *handle = contour_create();
+    const CCBlock p0 = point(15.0, 0.0);
+    const CCBlock arc = arcToPoint(10.0, -5.0, 5.0, 10.0, 0.0, CC_DIR_CCW);
+    const CCBlock tail = lineToEnd(17.0, -5.0);
+    ASSERT_EQ(contour_append(handle, &p0), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(handle, &arc), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(handle, &tail), CC_APPEND_OK);
+
+    const MachiningCall call = machining(handle, 1.0, 0, 5, 2);
+    ASSERT_EQ(call.status, CC_RESULT_OK);
+    ASSERT_EQ(call.part_count, 3);
+    const double join_x = 14.472135955;
+    // R2 — дуга: центр (10,1), радиус 6, конец — стык на Z=-3.
+    EXPECT_EQ(call.parts[1].kind, CC_KIND_ARC);
+    EXPECT_NEAR(call.parts[1].center.x, 10.0, 1e-9);
+    EXPECT_NEAR(call.parts[1].center.z, 1.0, 1e-9);
+    EXPECT_NEAR(call.parts[1].radius, 6.0, 1e-9);
+    EXPECT_NEAR(call.parts[1].end.x, join_x, 1e-8);
+    EXPECT_NEAR(call.parts[1].end.z, -3.0, 1e-9);
+    // Стык лежит на несущей окружности.
+    EXPECT_NEAR(std::hypot(call.parts[1].end.x - call.parts[1].center.x,
+                           call.parts[1].end.z - call.parts[1].center.z),
+                6.0, 1e-7);
+    // P3 — линия на Z=-3 от стыка до (17,-3).
+    EXPECT_EQ(call.parts[2].kind, CC_KIND_LINE);
+    EXPECT_NEAR(call.parts[2].start.x, join_x, 1e-8);
+    EXPECT_NEAR(call.parts[2].start.z, -3.0, 1e-9);
+    EXPECT_NEAR(call.parts[2].end.x, 17.0, 1e-9);
+    EXPECT_NEAR(call.parts[2].end.z, -3.0, 1e-9);
+    EXPECT_NE(call.text.find("R2 - X28.944 Z-3.000 R6.000"), std::string::npos);
+    contour_destroy(handle);
+}
+
+// F-01, граница: если правильный стык лежит за концом линии (выход на
+// X=11), геометрия невозможна — ошибка без частей и без P/R-листа.
+TEST(ContourC, ToolRadiusImpossibleJoinBeyondLineEndIsRejected) {
+    ContourC *handle = contour_create();
+    const CCBlock p0 = point(15.0, 0.0);
+    const CCBlock arc = arcToPoint(10.0, -5.0, 5.0, 10.0, 0.0, CC_DIR_CCW);
+    const CCBlock tail = lineToEnd(11.0, -5.0);
+    ASSERT_EQ(contour_append(handle, &p0), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(handle, &arc), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(handle, &tail), CC_APPEND_OK);
+
+    const MachiningCall call = machining(handle, 1.0, 0, 5, 2);
+    EXPECT_EQ(call.status, CC_RESULT_TOOL);
+    EXPECT_EQ(call.part_count, 0);
+    EXPECT_EQ(call.text_bytes, 0);
+    EXPECT_EQ(call.failed_source, 2);  // линия — блок с индексом 2
+    contour_destroy(handle);
+    // Граница из аудита F-01: противоположная (левая) сторона того же
+    // примера не имеет пересечения носителей и даёт статус 7 без частей.
+    ContourC *left = contour_create();
+    const CCBlock p1 = point(15.0, 0.0);
+    const CCBlock arc1 = arcToPoint(10.0, -5.0, 5.0, 10.0, 0.0, CC_DIR_CCW);
+    const CCBlock tail1 = lineToEnd(17.0, -5.0);
+    ASSERT_EQ(contour_append(left, &p1), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(left, &arc1), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(left, &tail1), CC_APPEND_OK);
+    const MachiningCall opposite = machining(left, 1.0, 1, 5, 2);
+    EXPECT_EQ(opposite.status, CC_RESULT_TOOL);
+    EXPECT_EQ(opposite.part_count, 0);
+    contour_destroy(left);
+}
+
+// F-03: короткий допустимый прямой угол. cross product коротких
+// перпендикулярных отрезков (8.1e-9 в масштабе 1) раньше сравнивался с
+// абсолютным порогом 1e-8 и ошибочно считался параллельным. Ожидание:
+// обе линии направлены вперёд, стык (10.00013, 0.00008) в масштабе 1.
+TEST(ContourC, ToolRadiusShortPerpendicularCornerPassesAtScales) {
+    for (const double scale : {1.0, 10.0, 0.1}) {
+        ContourC *handle = contour_create();
+        const CCBlock p0 = point(10.0, 0.0);
+        const CCBlock first = lineToEnd(10.0 + 9e-5 * scale, 0.0);
+        const CCBlock second = lineToEnd(10.0 + 9e-5 * scale, -9e-5 * scale);
+        ASSERT_EQ(contour_append(handle, &p0), CC_APPEND_OK);
+        ASSERT_EQ(contour_append(handle, &first), CC_APPEND_OK);
+        ASSERT_EQ(contour_append(handle, &second), CC_APPEND_OK);
+
+        const MachiningCall call = machining(handle, 4e-5 * scale, 0, 5, 1);
+        ASSERT_EQ(call.status, CC_RESULT_OK) << "scale " << scale;
+        ASSERT_EQ(call.part_count, 3) << "scale " << scale;
+        // Допуск стыка: в масштабе 1 - точные значения аудита; на других
+        // масштабах различие смещённых концов может быть меньше допуска
+        // точности хранения D-002 (0.00001 мм), и стык сходится в его пределах.
+        const double tol = scale == 1.0 ? 1e-12 : 1e-5;
+        // Стык на (10.00013, 0.00008) в масштабе 1.
+        EXPECT_NEAR(call.parts[1].end.x, 10.0 + 13e-5 * scale, tol) << "scale " << scale;
+        EXPECT_NEAR(call.parts[1].end.z, 8e-5 * scale, tol) << "scale " << scale;
+        // Обе линии направлены вперёд.
+        EXPECT_NEAR(call.parts[1].start.x, 10.0, 1e-12) << "scale " << scale;
+        EXPECT_NEAR(call.parts[2].start.x, 10.0 + 13e-5 * scale, tol) << "scale " << scale;
+        EXPECT_NEAR(call.parts[2].start.z, 8e-5 * scale, tol) << "scale " << scale;
+        EXPECT_NEAR(call.parts[2].end.x, 10.0 + 13e-5 * scale, tol) << "scale " << scale;
+        EXPECT_NEAR(call.parts[2].end.z, -5e-5 * scale, tol) << "scale " << scale;
+        contour_destroy(handle);
+    }
+}
+
+// F-03, регрессия: истинно параллельные носители (разворот на 180 градусов)
+// остаются неоднозначными — коррекция отклоняется.
+TEST(ContourC, ToolRadiusReversedSegmentRemainsRejected) {
+    ContourC *handle = contour_create();
+    const CCBlock p0 = point(10.0, 0.0);
+    const CCBlock out = lineToEnd(10.00009, 0.0);
+    const CCBlock back = lineToEnd(10.0, 0.0);
+    ASSERT_EQ(contour_append(handle, &p0), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(handle, &out), CC_APPEND_OK);
+    ASSERT_EQ(contour_append(handle, &back), CC_APPEND_OK);
+
+    const MachiningCall call = machining(handle, 4e-5, 0, 5, 1);
+    EXPECT_EQ(call.status, CC_RESULT_TOOL);
+    EXPECT_EQ(call.part_count, 0);
+    contour_destroy(handle);
+}
+
+// F-02: противоречивая длина линии при заданных обеих координатах
+// отклоняется решателем. Загрузка файла и мобильная правка идут через один
+// contour_append, поэтому отказ одинаков на обоих путях; отказ не меняет
+// уже собранный контур.
+TEST(ContourC, ContradictoryLineLengthRejectedOnAppend) {
+    ContourC *handle = contour_create();
+    const CCBlock p0 = point(5.0, 0.0);
+    CCBlock bad = lineToEnd(5.0, -10.0);
+    bad.line.length = given(99.0);
+    ASSERT_EQ(contour_append(handle, &p0), CC_APPEND_OK);
+    EXPECT_EQ(contour_append(handle, &bad), CC_APPEND_CONTRADICTION);
+    EXPECT_EQ(contour_size(handle), 1);
+    // Согласованный проект после отказа продолжает работать.
+    CCBlock good = lineToEnd(5.0, -10.0);
+    good.line.length = given(10.0);
+    EXPECT_EQ(contour_append(handle, &good), CC_APPEND_OK);
+    EXPECT_EQ(contour_status(handle, 1), CC_STATUS_SOLVED);
+    EXPECT_EQ(contour_output_count(handle), 2);
+    EXPECT_EQ(outputLine(handle, 1), "P2 - X5.000 Z-10.000");
+    contour_destroy(handle);
+}
+
+// F-02, граница допуска: расхождение в пределах точности хранения
+// (D-002, 0.00001 мм) согласовано, сверх — противоречие.
+TEST(ContourC, LineLengthConsistencyUsesStorageTolerance) {
+    ContourC *handle = contour_create();
+    const CCBlock p0 = point(5.0, 0.0);
+    CCBlock within = lineToEnd(5.0, -10.0);
+    within.line.length = given(10.000009);
+    ASSERT_EQ(contour_append(handle, &p0), CC_APPEND_OK);
+    EXPECT_EQ(contour_append(handle, &within), CC_APPEND_OK);
+    EXPECT_EQ(contour_status(handle, 1), CC_STATUS_SOLVED);
+    contour_destroy(handle);
+
+    ContourC *other = contour_create();
+    const CCBlock start = point(5.0, 0.0);
+    CCBlock beyond = lineToEnd(5.0, -10.0);
+    beyond.line.length = given(10.000011);
+    ASSERT_EQ(contour_append(other, &start), CC_APPEND_OK);
+    EXPECT_EQ(contour_append(other, &beyond), CC_APPEND_CONTRADICTION);
+    contour_destroy(other);
 }

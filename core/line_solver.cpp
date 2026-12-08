@@ -74,8 +74,20 @@ SolveResult solveLine(const Element &block, const LineContext &context) {
         return result;
     }
 
-    // Задана конечная точка — решено сразу.
+    // Задана конечная точка — решено сразу. Заданная длина обязана
+    // согласовываться с координатами (F-02, аудит 2026-12-07): иначе
+    // загрузка файла принимает противоречивый ввод, который отклоняет
+    // мобильная правка, — оба пути идут через один решатель.
     if (hasX && hasZ) {
+        if (hasLength) {
+            const double distance =
+                std::hypot(block.x.value - context.start.x, block.z.value - context.start.z);
+            // Сравнение как в мобильной проверке: допуск точности хранения.
+            if (!nearlyEqual(distance, block.line.length.value)) {
+                result.status = SolveStatus::Contradiction;
+                return result;
+            }
+        }
         result.status = SolveStatus::Solved;
         result.end = Point{block.x.value, block.z.value};
         return result;

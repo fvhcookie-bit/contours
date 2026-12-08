@@ -151,3 +151,78 @@ TEST(Line, AxisAngleWithMatchingXUnderdetermined) {
     const auto result = solveLine(block, startAt(0.0, 0.0));
     EXPECT_EQ(result.status, SolveStatus::Underdetermined);
 }
+
+// --- F-02 (аудит 2026-12-07): согласованность длины и координат в решателе. ---
+
+TEST(Line, ContradictoryLengthWithBothCoordinatesIsRejected) {
+    // Контрольный пример аудита F-02: точка (5,0), линия до (5,-10)
+    // с заданной длиной 99 — противоречие, а не молчаливый сброс длины.
+    Element block;
+    block.kind = ElementKind::Line;
+    block.x = given(5.0);
+    block.z = given(-10.0);
+    block.line.length = given(99.0);
+
+    const auto result = solveLine(block, startAt(5.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Contradiction);
+}
+
+TEST(Line, ConsistentLengthWithBothCoordinatesSolves) {
+    Element block;
+    block.kind = ElementKind::Line;
+    block.x = given(5.0);
+    block.z = given(-10.0);
+    block.line.length = given(10.0);
+
+    const auto result = solveLine(block, startAt(5.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Solved);
+    EXPECT_TRUE(nearlyEqual(result.end, Point{5.0, -10.0}));
+}
+
+TEST(Line, LengthWithinStorageToleranceIsConsistent) {
+    // Граница допуска D-002 (0.00001 мм): 9e-6 — согласовано.
+    Element block;
+    block.kind = ElementKind::Line;
+    block.x = given(5.0);
+    block.z = given(-10.0);
+    block.line.length = given(10.000009);
+
+    const auto result = solveLine(block, startAt(5.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Solved);
+}
+
+TEST(Line, LengthBeyondStorageToleranceIsContradiction) {
+    // 1.1e-5 за допуском D-002 — противоречие.
+    Element block;
+    block.kind = ElementKind::Line;
+    block.x = given(5.0);
+    block.z = given(-10.0);
+    block.line.length = given(10.000011);
+
+    const auto result = solveLine(block, startAt(5.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Contradiction);
+}
+
+TEST(Line, AngleAndCoordinateWithInconsistentLengthIsContradiction) {
+    // a1=90° (вдоль X) + X=5 задаёт длину 5; заданная 99 противоречит.
+    Element block;
+    block.kind = ElementKind::Line;
+    block.line.a1 = given(90.0);
+    block.x = given(5.0);
+    block.line.length = given(99.0);
+
+    const auto result = solveLine(block, startAt(0.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Contradiction);
+}
+
+TEST(Line, AngleAndCoordinateWithConsistentLengthSolves) {
+    Element block;
+    block.kind = ElementKind::Line;
+    block.line.a1 = given(90.0);
+    block.x = given(5.0);
+    block.line.length = given(5.0);
+
+    const auto result = solveLine(block, startAt(0.0, 0.0));
+    EXPECT_EQ(result.status, SolveStatus::Solved);
+    EXPECT_TRUE(nearlyEqual(result.end, Point{5.0, 0.0}));
+}

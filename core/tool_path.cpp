@@ -12,6 +12,10 @@ namespace {
 
 constexpr double pi = 3.1415926535897932384626433832795;
 constexpr double eps = 1e-8;
+// Допуск принадлежности точки несущей (F-01, аудит 2026-12-07): кандидат
+// стыка обязан лежать и на несущей окружности, и на несущей прямой, а не
+// только в угловом секторе дуги.
+constexpr double carrierEps = 1e-7;
 
 Point sub(Point a, Point b) {
     return {a.x - b.x, a.z - b.z};
@@ -67,6 +71,10 @@ double sweep(const ProfilePart &part) {
 bool onArc(const ProfilePart &part, Point p) {
     const Point c = centre(part);
     const Point a = sub(part.start, c), b = sub(p, c);
+    // Носитель — окружность: расстояние до центра равно радиусу. Без этой
+    // проверки кандидат с чужого радиуса проходит по угловому сектору (F-01).
+    if (std::abs(norm(b) - part.radius) > carrierEps)
+        return false;
     const double total = sweep(part);
     if (!std::isfinite(total) || total <= eps || total > 2 * pi + eps)
         return false;
@@ -83,9 +91,15 @@ bool onLineForward(const ProfilePart &part, Point p) {
 
 bool lineLine(const ProfilePart &a, const ProfilePart &b, Point &result) {
     const Point da = sub(a.end, a.start), db = sub(b.end, b.start);
-    const double determinant = cross(da, db);
-    if (std::abs(determinant) <= eps)
+    // Параллельность носителей — по нормированным направлениям (F-03,
+    // аудит 2026-12-07): абсолютный порог на cross product коротких
+    // отрезков ложно считал перпендикулярные отрезки параллельными.
+    const Point ua = unit(da), ub = unit(db);
+    if (norm(ua) <= 0 || norm(ub) <= 0)
+        return false;
+    if (std::abs(cross(ua, ub)) <= eps)
         return false;  // Parallel carriers are deliberately left ambiguous.
+    const double determinant = cross(da, db);
     const double t = cross(sub(b.start, a.start), db) / determinant;
     result = add(a.start, mul(da, t));
     // The intersection may lie on either extension. The caller checks traversal order.
@@ -103,13 +117,18 @@ bool lineCircle(const ProfilePart &line, const ProfilePart &arc, Point &result) 
     if (height2 < -eps)
         return false;
     const double height = std::sqrt(std::max(0.0, height2));
-    const Point normal = leftNormal(u);
-    const std::array<Point, 2> candidates = {
-        add(line.start, add(mul(u, along), mul(normal, height))),
-        add(line.start, add(mul(u, along), mul(normal, -height)))};
+    // Корни строятся вдоль единичного направления линии (F-01, аудит
+    // 2026-12-07): смещение от проекции центра идёт по носителю прямой.
+    // Смещение по нормали давало точки вне обоих носителей, которые
+    // проходили угловую проверку и возвращались как OK.
+    const std::array<Point, 2> candidates = {add(line.start, mul(u, along + height)),
+                                             add(line.start, mul(u, along - height))};
     bool found = false;
     double best = std::numeric_limits<double>::infinity();
     for (const Point candidate : candidates) {
+        // Носитель — прямая: перпендикулярное отклонение от носителя.
+        if (std::abs(cross(u, sub(candidate, line.start))) > carrierEps)
+            continue;
         if (onLineForward(line, candidate) && onArc(arc, candidate)) {
             const double distance = norm(sub(candidate, line.start));
             if (distance < best) {
@@ -257,11 +276,14 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
                 intersected = lineLine(previous, current, join) &&
                               dot(sub(join, previous.start), a) > 0 &&
                               dot(sub(current.end, join), b) > 0;
-            } else if (previous.kind == ElementKind::Line)
+            } else if (previous.kind == ElementKind::Line) {
                 intersected = lineCircle(previous, current, join);
-            else if (current.kind == ElementKind::Line)
-                intersected = lineCircle(current, previous, join);
-            else
+            } else if (current.kind == ElementKind::Line) {
+                // Направление обхода (F-01): стык не дальше конца линии,
+                // иначе полученный отрезок идёт назад.
+                intersected = lineCircle(current, previous, join) &&
+                              dot(sub(current.end, join), sub(current.end, current.start)) > 0;
+            } else
                 intersected = circleCircle(previous, current, join);
             if (intersected) {
                 result.back().end = join;
@@ -273,6 +295,15 @@ bool toolPath(const std::vector<ProfilePart> &stock, double radius, bool left, i
             }
         }
         result.push_back(current);
+    }
+    // Допустимость сегментов до возврата результата (F-01): стык не должен
+    // вырождать ни один из смежных отрезков или дуг.
+    for (const auto &part : result) {
+        if (!validPart(part)) {
+            failedSource = part.source;
+            out.clear();
+            return false;
+        }
     }
     for (auto &part : result) {
         if (!translate(part, radius, tip)) {

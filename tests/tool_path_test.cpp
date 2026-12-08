@@ -143,3 +143,81 @@ TEST(ToolPathTest, OutsideCornerExtendsBothLinesWithoutAddingArc) {
     EXPECT_FALSE(contour::toolPath({face, cylinder}, 6, true, 3, path, failed));
     EXPECT_TRUE(path.empty());
 }
+
+// --- Воспроизводящие тесты находок аудита 2026-12-07 (F-01, F-03). ---
+
+// F-01: корни пересечения строятся вдоль единичного направления линии, стык
+// проверяется на обоих носителях до возврата результата. Контрольный пример:
+// дуга (15,0)→(10,-5) с центром (10,0) CCW, линия до (17,-5), R1 справа, T5.
+// Смещённый стык (14.472135955,-4) после переноса T5 — на Z=-3.
+TEST(ToolPathTest, ArcToLineJoinStaysOnBothCarriers) {
+    const auto stock = std::vector<ProfilePart>{
+        arc({15, 0}, {10, -5}, {10, 0}, 5, ArcDirection::CounterClockwise, 1, 90),
+        line({10, -5}, {17, -5}, 2)};
+    std::vector<ProfilePart> path;
+    std::size_t failed = 0;
+    ASSERT_TRUE(contour::toolPath(stock, 1, false, 5, path, failed));
+    ASSERT_EQ(path.size(), 2u);
+    // Дуга: радиус 6, конец — стык.
+    EXPECT_DOUBLE_EQ(path[0].radius, 6);
+    EXPECT_NEAR(path[0].end.x, 14.472135955, 1e-8);
+    EXPECT_NEAR(path[0].end.z, -3, 1e-12);
+    // Линия лежит на Z=-3 от стыка до (17,-3).
+    EXPECT_NEAR(path[1].start.x, 14.472135955, 1e-8);
+    EXPECT_NEAR(path[1].start.z, -3, 1e-12);
+    EXPECT_NEAR(path[1].end.x, 17, 1e-12);
+    EXPECT_NEAR(path[1].end.z, -3, 1e-12);
+}
+
+// F-01, граница: правильный стык за концом линии — недопустимая геометрия,
+// ошибка с указанием источника и пустым результатом.
+TEST(ToolPathTest, JoinBeyondLineEndIsRejected) {
+    const auto stock = std::vector<ProfilePart>{
+        arc({15, 0}, {10, -5}, {10, 0}, 5, ArcDirection::CounterClockwise, 1, 90),
+        line({10, -5}, {11, -5}, 2)};
+    std::vector<ProfilePart> path;
+    std::size_t failed = 0;
+    EXPECT_FALSE(contour::toolPath(stock, 1, false, 5, path, failed));
+    EXPECT_EQ(failed, 2u);
+    EXPECT_TRUE(path.empty());
+}
+
+// F-01, регрессия: обратный порядок (линия→дуга) с заменой стороны даёт ту
+// же геометрию, обращённую по времени.
+TEST(ToolPathTest, LineToArcJoinOnSwappedSideMatchesReversedGeometry) {
+    const auto stock =
+        std::vector<ProfilePart>{line({17, -5}, {10, -5}, 1), arc({10, -5}, {15, 0}, {10, 0}, 5,
+                                                                  ArcDirection::Clockwise, 2, 90)};
+    std::vector<ProfilePart> path;
+    std::size_t failed = 0;
+    ASSERT_TRUE(contour::toolPath(stock, 1, true, 5, path, failed));
+    ASSERT_EQ(path.size(), 2u);
+    EXPECT_NEAR(path[0].start.x, 17, 1e-12);
+    EXPECT_NEAR(path[0].start.z, -3, 1e-12);
+    EXPECT_NEAR(path[0].end.x, 14.472135955, 1e-8);
+    EXPECT_NEAR(path[0].end.z, -3, 1e-12);
+    EXPECT_DOUBLE_EQ(path[1].radius, 6);
+    EXPECT_NEAR(path[1].end.x, 16, 1e-12);
+    EXPECT_NEAR(path[1].end.z, 1, 1e-12);
+}
+
+// F-03: параллельность носителей — по нормированным направлениям, а не по
+// абсолютному порогу на cross product коротких отрезков. Пример аудита:
+// (10,0)→(10.00009,0)→(10.00009,-0.00009), R0.00004, справа, T5.
+TEST(ToolPathTest, ShortPerpendicularCornerIsNotMistakenForParallel) {
+    const auto stock = std::vector<ProfilePart>{line({10, 0}, {10.00009, 0}, 1),
+                                                line({10.00009, 0}, {10.00009, -0.00009}, 2)};
+    std::vector<ProfilePart> path;
+    std::size_t failed = 0;
+    ASSERT_TRUE(contour::toolPath(stock, 0.00004, false, 5, path, failed));
+    ASSERT_EQ(path.size(), 2u);
+    // Обе линии направлены вперёд, стык (10.00013, 0.00008) после T5.
+    EXPECT_NEAR(path[0].start.x, 10, 1e-12);
+    EXPECT_NEAR(path[0].start.z, 0.00008, 1e-15);
+    EXPECT_NEAR(path[0].end.x, 10.00013, 1e-12);
+    EXPECT_NEAR(path[0].end.z, 0.00008, 1e-15);
+    EXPECT_NEAR(path[1].start.x, 10.00013, 1e-12);
+    EXPECT_NEAR(path[1].start.z, 0.00008, 1e-15);
+    EXPECT_NEAR(path[1].end.x, 10.00013, 1e-12);
+    EXPECT_NEAR(path[1].end.z, -0.00005, 1e-15);
+}
