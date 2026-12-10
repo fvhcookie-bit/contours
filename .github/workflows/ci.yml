@@ -147,7 +147,7 @@ jobs:
         run: dotnet build app/ContoursApp -c Debug --no-restore -warnaserror
 
       # Логические тесты мобильного редактора (55 проверок).
-      - name: EditorCheck (android editor logic, 55 checks)
+      - name: EditorCheck (android editor logic, 80 checks)
         run: dotnet run --project tests/android-editor/EditorCheck.csproj
 
       # В2: стиль .NET-кода. МЯГКИЙ гейт: continue-on-error — первый прогон

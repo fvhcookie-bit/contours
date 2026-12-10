@@ -5,9 +5,11 @@ internal static class MobilePreview
     // Reuse the saved choices before the draft, without changing the live project.
     internal static CcBlock? Calculate(ContourDocument project, int index, CcBlock draft)
     {
-        if (draft.Kind != (int)CcKind.Line || index < 1 || index > project.Blocks.Count) return null;
-        if (draft.Line.Length.State == 0 && draft.Line.A1.State == 0 && draft.Line.A2.State == 0 &&
+        if (draft.Kind is not (1 or (int)CcKind.Arc) || index < 1 || index > project.Blocks.Count) return null;
+        if (draft.Kind == 1 && draft.Line.Length.State == 0 && draft.Line.A1.State == 0 && draft.Line.A2.State == 0 &&
             (draft.X.State == 0 || draft.Z.State == 0)) return null;
+        if (draft.Kind == (int)CcKind.Arc && draft.X.State == 0 && draft.Z.State == 0 && draft.Radius.State == 0 &&
+            draft.Arc.I.State == 0 && draft.Arc.K.State == 0 && draft.Arc.B2.State == 0) return null;
 
         var prefix = new ContourDocument
         {
@@ -21,6 +23,7 @@ internal static class MobilePreview
         if (probe.Append(ref draft) != (int)CcAppendResult.Ok || probe.Status(index) != (int)CcStatus.Solved)
             return null;
         var solved = probe.Block(index);
+        if (draft.Kind != 1) return solved;
         var start = probe.Start(index);
         double length = double.Hypot(solved.X.Value - start.X, solved.Z.Value - start.Z);
         solved.Line.Length = Computed(length);

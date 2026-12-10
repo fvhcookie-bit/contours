@@ -18,6 +18,8 @@ internal sealed class BlockEditor : KeypadPage
     private readonly List<Button> types = [];
     private List<Entry> orderedFields = [];
     private readonly List<Button> transitionTypes = [];
+    private readonly List<Button> directionTypes = [];
+    private int arcDirection; // 0: против часовой, 1: по часовой.
     private Button? approachButton;
     private int approach;
 
@@ -51,19 +53,26 @@ internal sealed class BlockEditor : KeypadPage
         axis = 0;
         types.Clear();
         transitionTypes.Clear();
+        directionTypes.Clear();
+        arcDirection = input.Kind == (int)CcKind.Arc ? input.Arc.Direction : 0;
         approachButton = null;
         var form = new VerticalStackLayout { Spacing = 6 };
         var typeBar = new Grid { ColumnSpacing = 5 };
         string[] names = input.Kind == 0 ? ["Точка"] : ["Линия", "Гориз.", "Вертик.", "Дуга"];
+        bool arcForm = input.Kind == (int)CcKind.Arc;
         for (int i = 0; i < names.Length; i++)
         {
             int mode = i;
-            var type = MobileButtons.Create(names[i], i == 0);
+            var type = MobileButtons.Create(names[i], arcForm ? mode == 3 : mode == 0);
             type.HeightRequest = 44;
             type.FontSize = 13;
-            type.IsEnabled = i == 0 || (adding && i < 3);
+            // Вид блока меняется только у нового блока: у существующего тип
+            // зафиксирован, «Дуга» доступна при добавлении (см. DESIGN_SPEC).
+            type.IsEnabled = i == 0 || adding;
             type.Clicked += (_, _) =>
             {
+                if (mode == 3) { SwitchToArc(); return; }
+                if (arcForm) { SwitchToLine(); return; }
                 if (mode != 0 && new[] { mode == 1 ? "X" : "Z", "a1", "a2" }.Any(n => !string.IsNullOrWhiteSpace(fields[n].Text)))
                 {
                     error.Text = "Сначала очистите заданные угол и поперечную координату.";
@@ -79,6 +88,30 @@ internal sealed class BlockEditor : KeypadPage
             types.Add(type);
             typeBar.ColumnDefinitions.Add(new(GridLength.Star));
             typeBar.Add(type, i, 0);
+        }
+        // Переключение вида нового блока перестраивает форму: X/Z и переход
+        // переносятся, линейные размеры и углы сбрасываются (и наоборот).
+        void SwitchToArc()
+        {
+            try
+            {
+                input = new CcBlock { Kind = (int)CcKind.Arc, X = ReadField("X"), Z = ReadField("Z"),
+                    Transition = input.Transition, TransitionSize = input.TransitionSize,
+                    Arc = new CcArcInput { Direction = 0 } };
+                BuildForm();
+            }
+            catch (FormatException ex) { error.Text = ex.Message; }
+        }
+
+        void SwitchToLine()
+        {
+            try
+            {
+                input = new CcBlock { Kind = 1, X = ReadField("X"), Z = ReadField("Z"),
+                    Transition = input.Transition, TransitionSize = input.TransitionSize };
+                BuildForm();
+            }
+            catch (FormatException ex) { error.Text = ex.Message; }
         }
         var heading = new Label { Text = $"{(adding ? "Новый блок" : "Блок")} №{index + 1}",
             FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = Colors.Black, VerticalTextAlignment = TextAlignment.Center };
@@ -106,6 +139,15 @@ internal sealed class BlockEditor : KeypadPage
             form.Add(Field("a1", input.Line.A1));
 
         }
+        if (input.Kind == (int)CcKind.Arc)
+        {
+            // Дуга задаётся свободным набором полей (D-016/D-021): конец X/Z,
+            // радиус, центр I/K (I — диаметральная координата, D-036), угол b2.
+            form.Add(Field("Радиус", input.Radius));
+            form.Add(Field("I", input.Arc.I));
+            form.Add(Field("K", input.Arc.K));
+            form.Add(Field("b2", input.Arc.B2));
+        }
         // Переход задаётся на блоке любого типа, включая дугу (D-053):
         // геометрия дуги остаётся только для просмотра, переход к следующему
         // блоку вводится.
@@ -127,6 +169,26 @@ internal sealed class BlockEditor : KeypadPage
             transitionBar.Add(button, i, 0);
         }
         form.Add(transitionBar);
+        if (input.Kind == (int)CcKind.Arc)
+        {
+            var directionBar = new Grid { ColumnSpacing = 5, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
+            string[] directionNames = ["Против часовой", "По часовой"];
+            for (int i = 0; i < directionNames.Length; i++)
+            {
+                int mode = i;
+                var button = MobileButtons.Create(directionNames[i], arcDirection == mode);
+                button.HeightRequest = 42;
+                button.FontSize = 13;
+                button.Clicked += (_, _) =>
+                {
+                    arcDirection = mode;
+                    for (int j = 0; j < directionTypes.Count; j++) MobileButtons.Paint(directionTypes[j], j == mode);
+                };
+                directionTypes.Add(button);
+                directionBar.Add(button, i, 0);
+            }
+            form.Add(directionBar);
+        }
         if (input.Kind == 0)
         {
             approachButton = MobileButtons.Create($"Подход {new[] { "→ +Z", "↑ +X", "← −Z", "↓ −X" }[approach]}");
@@ -201,7 +263,7 @@ internal sealed class BlockEditor : KeypadPage
             scroll.GestureRecognizers.Add(swipe);
         }
         bool arc = input.Kind == (int)CcKind.Arc;
-        if (arc)
+        if (arc && !adding)
         {
             typeBar.IsVisible = false;
             coords.IsEnabled = false;
@@ -215,7 +277,7 @@ internal sealed class BlockEditor : KeypadPage
             }
             form.Add(new Label { Text = "Геометрия дуги доступна только для просмотра.", TextColor = Colors.Black });
         }
-        Show(arc);
+        Show(arc && !adding);
         layout.Add(new VerticalStackLayout { Children = { typeBar, banner, tabs } }, 0, 0);
 
         layout.Add(mainScroll, 0, 1);
@@ -228,7 +290,7 @@ internal sealed class BlockEditor : KeypadPage
         layout.Add(pad, 0, 3);
         Content = layout;
         RefreshComputed();
-        if (arc) return;
+        if (arc && !adding) return;
         var first = primary.First(e => !e.IsReadOnly);
         focused = first;
         first.Loaded += (_, _) => FocusNumber(first);
@@ -248,7 +310,7 @@ internal sealed class BlockEditor : KeypadPage
     private View Field(string name, CcField field)
     {
         bool coord = name is "X" or "Z";
-        double value = name == "X" ? field.Value * 2 : field.Value;
+        double value = name is "X" or "I" ? field.Value * 2 : field.Value;
         string shown = field.State == 3 ? (value < 0 ? "--" : "++") + Math.Abs(value).ToString("R", CultureInfo.InvariantCulture)
                                        : value.ToString("R", CultureInfo.InvariantCulture);
         var entry = new PadEntry { Text = field.State == 0 ? "" : shown, Keyboard = Keyboard.Default, TextColor = Colors.Black, FontSize = 18, HeightRequest = 50 };
@@ -285,6 +347,8 @@ internal sealed class BlockEditor : KeypadPage
         entry.Unfocused += (_, _) => frame.Stroke = Color.FromArgb("#9E9E9E");
         return new VerticalStackLayout { Spacing = 2, Children = { new Label { Text = name switch {
             "X" => "X, мм (диаметр)", "Z" => "Z, мм", "Длина" => "Длина, мм", "Переход, мм" => "Переход к следующему блоку, мм",
+            "Радиус" => "Радиус, мм", "I" => "I — центр X, мм (диаметр)", "K" => "K — центр Z, мм",
+            "b2" => "b2 — угол раскрытия дуги, °",
             "a1" => "a1 — угол от оси Z, °", "a2" => "a2 — от направления предыдущего, °",
             _ => name },
             FontSize = 14, TextColor = Colors.Black }, frame } };
@@ -344,6 +408,14 @@ internal sealed class BlockEditor : KeypadPage
             draft.Line.A1 = ReadField("a1");
             draft.Line.A2 = ReadField("a2");
         }
+        if (input.Kind == (int)CcKind.Arc)
+        {
+            draft.Radius = ReadField("Радиус");
+            draft.Arc.I = ReadField("I");
+            draft.Arc.K = ReadField("K");
+            draft.Arc.B2 = ReadField("b2");
+            draft.Arc.Direction = arcDirection;
+        }
         // Чтение перехода из поля формы в черновик блока (D-044.3, D-053):
         // доступно и для дуги — геометрия дуги только для просмотра,
         // переход к следующему блоку вводится.
@@ -361,6 +433,7 @@ internal sealed class BlockEditor : KeypadPage
 
     private void RefreshComputed()
     {
+        if (input.Kind == (int)CcKind.Arc) { RefreshComputedArc(); return; }
         if (input.Kind != 1 || !fields.ContainsKey("a2") || !fields.ContainsKey("Переход, мм")) return;
         CcBlock? solved = null;
         try { solved = preview(Draft()); }
@@ -385,6 +458,27 @@ internal sealed class BlockEditor : KeypadPage
         }
     }
 
+    // Серые вычисленные поля дуги: центр, радиус, конец и угол b2 — по предпросмотру.
+    private void RefreshComputedArc()
+    {
+        CcBlock? arcSolved = null;
+        try { arcSolved = preview(Draft()); }
+        catch (FormatException) { /* Still typing an expression. */ }
+        catch (InvalidDataException) { /* Waiting for an earlier choice. */ }
+        foreach (var (name, entry) in fields)
+        {
+            if (name is not ("X" or "Z" or "Радиус" or "I" or "K" or "b2")) continue;
+            CcField value = name switch { "X" => arcSolved?.X ?? default, "Z" => arcSolved?.Z ?? default,
+                "Радиус" => arcSolved?.Radius ?? default, "I" => arcSolved?.Arc.I ?? default,
+                "K" => arcSolved?.Arc.K ?? default, _ => arcSolved?.Arc.B2 ?? default };
+            bool calculated = entry != clearedField && string.IsNullOrWhiteSpace(entry.Text) && value.State != 0;
+            entry.Placeholder = calculated ? (name is "X" or "I" ? 2 * value.Value : value.Value).ToString("0.#####", CultureInfo.InvariantCulture) : "";
+            entry.PlaceholderColor = Color.FromArgb("#595959");
+            entry.IsReadOnly = calculated;
+            entry.BackgroundColor = calculated ? Color.FromArgb("#E6E6E6") : Colors.White;
+        }
+    }
+
     private bool IsFixed(string name) => axis != 0 &&
         (name is "a1" or "a2" || name == (axis == 1 ? "X" : "Z"));
 
@@ -397,7 +491,7 @@ internal sealed class BlockEditor : KeypadPage
             throw new FormatException($"Проверьте поле {name}.");
         if (relative && index == 0) throw new FormatException("Для приращения нужна предыдущая точка.");
         if (name == "Переход, мм" && number <= 0) throw new FormatException("Размер перехода должен быть положительным числом.");
-        return new CcField { State = relative ? 3 : 1, Value = name == "X" ? number / 2 : number };
+        return new CcField { State = relative ? 3 : 1, Value = name is "X" or "I" ? number / 2 : number };
     }
 
     // Переход из поля формы в черновик: для дуги вызывается отдельно, чтобы
@@ -425,10 +519,11 @@ internal sealed class BlockEditor : KeypadPage
         try
         {
             CcBlock draft;
-            if (input.Kind == (int)CcKind.Arc)
+            if (input.Kind == (int)CcKind.Arc && !adding)
             {
-                // Геометрия дуги не перечитывается из полей — применяются
-                // только вид и размер перехода (D-053).
+                // Правка существующей дуги: геометрия не перечитывается из
+                // полей — применяются только вид и размер перехода (D-053).
+                // У новой дуги поля читает Draft().
                 draft = input;
                 ApplyTransition(draft);
             }

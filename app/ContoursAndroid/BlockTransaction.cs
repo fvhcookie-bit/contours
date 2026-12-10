@@ -32,17 +32,34 @@ internal static class BlockTransaction
         if (original.Pending.HasValue)
             throw new InvalidDataException("Проект ожидает выбора стыка. Завершите этот выбор в Windows перед правкой на телефоне.");
         var candidate = Clone(original);
+        bool arcEdit = false;
         if (index == candidate.Blocks.Count)
         {
             candidate.Blocks.Add(new ProjectBlock { Input = input });
         }
         else
         {
-            candidate.Blocks[index] = new ProjectBlock { Input = input, Allowance = candidate.Blocks[index].Allowance };
-            for (int i = index + 1; i < candidate.Blocks.Count; i++)
+            // Правка существующей дуги на телефоне (D-053): геометрия остаётся
+            // только для просмотра, редактор присылает те же поля геометрии и
+            // новый переход. Такой правке нельзя терять сохранённый выбор
+            // центра/конца (D-039) и выборы последующих блоков.
+            arcEdit = input.Kind == (int)CcKind.Arc &&
+                candidate.Blocks[index].Input.Kind == (int)CcKind.Arc &&
+                SameArcGeometry(candidate.Blocks[index].Input, input);
+            candidate.Blocks[index] = new ProjectBlock
             {
-                candidate.Blocks[i].EndChoice = null;
-                candidate.Blocks[i].CenterChoice = null;
+                Input = input,
+                Allowance = candidate.Blocks[index].Allowance,
+                EndChoice = arcEdit ? candidate.Blocks[index].EndChoice : null,
+                CenterChoice = arcEdit ? candidate.Blocks[index].CenterChoice : null
+            };
+            if (!arcEdit)
+            {
+                for (int i = index + 1; i < candidate.Blocks.Count; i++)
+                {
+                    candidate.Blocks[i].EndChoice = null;
+                    candidate.Blocks[i].CenterChoice = null;
+                }
             }
         }
 
@@ -127,6 +144,18 @@ internal static class BlockTransaction
             End = original.End
         };
     }
+
+    // Геометрия дуги совпадает с прежней (D-053): координаты конца, радиус,
+    // центр, углы и направление не изменились — правится только переход.
+    private static bool SameArcGeometry(CcBlock previous, CcBlock current) =>
+        previous.Kind == current.Kind && SameField(previous.X, current.X) && SameField(previous.Z, current.Z) &&
+        SameField(previous.Radius, current.Radius) && SameField(previous.Arc.I, current.Arc.I) &&
+        SameField(previous.Arc.K, current.Arc.K) && SameField(previous.Arc.B1, current.Arc.B1) &&
+        SameField(previous.Arc.B2, current.Arc.B2) && previous.Arc.Direction == current.Arc.Direction &&
+        previous.TangentToPrevious == current.TangentToPrevious;
+
+    private static bool SameField(CcField previous, CcField current) =>
+        previous.State == current.State && previous.Value == current.Value;
 
     private static string FormatPoint(CcPoint point) =>
         $"X{(2 * point.X).ToString("0.#####", CultureInfo.InvariantCulture)} " +

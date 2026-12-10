@@ -300,9 +300,7 @@ internal sealed class Viewer : ContentPage
                 await Navigation.PushModalAsync(choice);
                 return await choice.Result;
             }
-            var candidate = value.Kind == (int)CcKind.Arc
-                ? BlockTransaction.Clone(document)
-                : await BlockTransaction.Apply(document, index, value, Choose);
+            var candidate = await BlockTransaction.Apply(document, index, value, Choose);
             if (candidate == null) return false;
             bool changed = candidate.Blocks[index].Allowance != allowance;
             candidate.Blocks[index].Allowance = allowance;

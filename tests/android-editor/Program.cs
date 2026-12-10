@@ -334,3 +334,80 @@ var corrected49 = rounded49.End.Calculate(kernel49, rounded49.Blocks, true, []);
 Check(corrected49.Parts.Select(p => p.Kind).SequenceEqual(new[] { 0, 1, 2 }) &&
     Math.Abs(corrected49.Parts[2].Radius - 0.6) < 1e-8 && corrected49.Text.Contains("R0.600"),
     "Заданное скругление End R1 сохраняется одной дугой после коррекции");
+
+// --- Ввод дуги на Android: добавление, выбор варианта, правка перехода, предпросмотр. ---
+
+// Точка в начале координат: пример 3 из docs/examples.md (дуга X20 Z0 R15 — два центра).
+var zero = await BlockTransaction.Apply(empty, 0, new CcBlock { Kind = 0, X = Given(0), Z = Given(0) }, Unexpected) ?? throw new Exception();
+var arcByRadius = new CcBlock { Kind = 2, X = Given(10), Z = Given(0), Radius = Given(15) };
+var centerSides = new List<double>();
+foreach (int choice in new[] { 0, 1 })
+{
+    var doc = await BlockTransaction.Apply(zero, 1, arcByRadius, (_, choices) =>
+    {
+        Check(choices.Length == 2 && choices.All(text => text.Contains("Вариант") && text.Contains("I") && text.Contains("K")),
+            "Дуга конец+радиус: ядру нужен выбор центра, варианты показаны как I/K");
+        return Task.FromResult<int?>(choice);
+    });
+    using var solved = ProjectReplay.Build(doc!);
+    centerSides.Add(solved.Block(1).Arc.K.Value > 0 ? 1 : -1);
+}
+Check(centerSides.SequenceEqual(new double[] { 1, -1 }), "Выбор центра дуги даёт зеркальные K (пример 3)");
+
+bool arcImpossible = false;
+try { await BlockTransaction.Apply(zero, 1, new CcBlock { Kind = 2, X = Given(10), Z = Given(0), Radius = Given(4) }, Unexpected); }
+catch (InvalidDataException) { arcImpossible = true; }
+Check(arcImpossible, "Невозможная дуга R8 через 20 мм отклоняется (пример 4)");
+
+// Дуга с известным центром и одной координатой конца: два допустимых конца (D-039).
+var arcByCenter = new CcBlock { Kind = 2, X = Given(5), Radius = Given(5), Arc = new CcArcInput { I = Given(5), K = Given(0), Direction = 0 } };
+var arcEndsSeen = new List<double>();
+foreach (int choice in new[] { 0, 1 })
+{
+    var doc = await BlockTransaction.Apply(zero, 1, arcByCenter, (_, choices) =>
+    {
+        Check(choices.Length == 2 && choices.All(text => text.Contains("X10")),
+            "Дуга центр+одна координата: два варианта конечной точки");
+        return Task.FromResult<int?>(choice);
+    });
+    using var solved = ProjectReplay.Build(doc!);
+    arcEndsSeen.Add(solved.Block(1).Z.Value);
+}
+Check(arcEndsSeen.Order().SequenceEqual(new double[] { -5, 5 }), "Выбор конца дуги даёт Z±5");
+
+// Полуокружность (пример 2): единственное решение принимается без выбора.
+var halfCircle = await BlockTransaction.Apply(zero, 1, new CcBlock { Kind = 2, X = Given(0), Z = Given(-10), Radius = Given(5) }, Unexpected) ?? throw new Exception();
+using (var halfKernel = ProjectReplay.Build(halfCircle))
+    Check(Math.Abs(halfKernel.Block(1).Arc.I.Value) < 1e-9 && Math.Abs(halfKernel.Block(1).Arc.K.Value + 5) < 1e-9,
+        "Полуокружность X0 Z-10 R5: единственный центр I0 K-5, выбор не запрашивается");
+
+// Правка перехода существующей дуги (D-053): геометрия и сохранённый выбор
+// центра остаются на месте, новый переход применяется, выбор не переспрашивается.
+var arcWithChoice = await BlockTransaction.Apply(zero, 1, arcByRadius, (_, _) => Task.FromResult<int?>(0)) ?? throw new Exception();
+double chosenK;
+using (var chosenKernel = ProjectReplay.Build(arcWithChoice)) chosenK = chosenKernel.Block(1).Arc.K.Value;
+var transitionDraft = arcWithChoice.Blocks[1].Input;
+transitionDraft.Transition = 1;
+transitionDraft.TransitionSize = 2;
+var arcTransitionEdited = await BlockTransaction.Apply(arcWithChoice, 1, transitionDraft, Unexpected) ?? throw new Exception();
+using (var editedKernel = ProjectReplay.Build(arcTransitionEdited))
+    Check(editedKernel.Block(1).Transition == 1 && Math.Abs(editedKernel.Block(1).TransitionSize - 2) < 1e-9 &&
+          Math.Abs(editedKernel.Block(1).Arc.K.Value - chosenK) < 1e-9,
+        "Правка перехода дуги: переход применён, геометрия и выбор центра сохранены");
+
+// Припуск блока на существующей дуге правится тем же путём.
+var allowanceDraft = arcTransitionEdited.Blocks[1].Input;
+var arcWithAllowance = await BlockTransaction.Apply(arcWithChoice, 1, allowanceDraft, Unexpected) ?? throw new Exception();
+arcWithAllowance.Blocks[1].Allowance = BlockAllowance.AlongNormal(0.5, false);
+using (var allowanceKernel = ProjectReplay.Build(arcWithAllowance))
+    Check(Math.Abs(allowanceKernel.Block(1).Arc.K.Value - chosenK) < 1e-9,
+        "Правка припуска дуги: выбор центра сохранён, запрос не появляется");
+
+// Предпросмотр дуги (пример 2): центр вычислен как Computed, заданные поля не тронуты.
+var arcPreviewDraft = new CcBlock { Kind = 2, X = Given(0), Z = Given(-10), Radius = Given(5) };
+var arcPreview = MobilePreview.Calculate(zero, 1, arcPreviewDraft);
+Check(arcPreview != null && arcPreview.Value.Arc.I.State == 2 && arcPreview.Value.Arc.K.State == 2 &&
+      Math.Abs(arcPreview.Value.Arc.K.Value + 5) < 1e-9 && arcPreview.Value.Radius.State == 1,
+    "Предпросмотр дуги: центр I/K вычислен, радиус остался заданным");
+Check(MobilePreview.Calculate(zero, 1, new CcBlock { Kind = 2, Radius = Given(15) }) == null,
+    "Предпросмотр дуги без данных конца не выдаёт решение");
