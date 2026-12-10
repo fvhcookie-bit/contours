@@ -50,4 +50,8 @@
     <AndroidNativeLibrary Include="../../build/android/x86_64/libcontour.so" Abi="x86_64" />
   </ItemGroup>
   <ItemGroup><Compile Include="../Shared/AllowancePreviewSettings.cs" /></ItemGroup>
+  <ItemGroup>
+    <!-- Иконка приложения: общий файл icon.png в корне репозитория; цвет — фон диска иконки. -->
+    <MauiIcon Include="..\..\icon.png" Color="#041D3D" />
+  </ItemGroup>
 </Project>
