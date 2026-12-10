@@ -9,7 +9,7 @@
     <ApplicationTitle>Контуры</ApplicationTitle>
     <ApplicationId>com.fvhcookie.contours</ApplicationId>
     <ApplicationDisplayVersion>1.4.5</ApplicationDisplayVersion>
-    <ApplicationVersion>11</ApplicationVersion>
+    <ApplicationVersion>12</ApplicationVersion>
     <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
