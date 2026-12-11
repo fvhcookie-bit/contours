@@ -144,9 +144,15 @@ internal sealed class BlockEditor : KeypadPage
             // Дуга задаётся свободным набором полей (D-016/D-021): конец X/Z,
             // радиус, центр I/K (I — диаметральная координата, D-036), угол b2.
             form.Add(Field("Радиус", input.Radius));
-            form.Add(Field("I", input.Arc.I));
-            form.Add(Field("K", input.Arc.K));
+            // Центр I/K — парой в одну строку, как X/Z (наблюдение владельца).
+            var centers = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
+            centers.Add(Field("I", input.Arc.I), 0, 0);
+            centers.Add(Field("K", input.Arc.K), 1, 0);
+            form.Add(centers);
             form.Add(Field("b2", input.Arc.B2));
+            // Направление обхода — выше притупления (наблюдение владельца):
+            // сначала направление обхода, ниже — размер и вид перехода.
+            form.Add(BuildDirectionBar());
         }
         // Переход задаётся на блоке любого типа, включая дугу (D-053):
         // геометрия дуги остаётся только для просмотра, переход к следующему
@@ -169,26 +175,6 @@ internal sealed class BlockEditor : KeypadPage
             transitionBar.Add(button, i, 0);
         }
         form.Add(transitionBar);
-        if (input.Kind == (int)CcKind.Arc)
-        {
-            var directionBar = new Grid { ColumnSpacing = 5, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
-            string[] directionNames = ["Против часовой", "По часовой"];
-            for (int i = 0; i < directionNames.Length; i++)
-            {
-                int mode = i;
-                var button = MobileButtons.Create(directionNames[i], arcDirection == mode);
-                button.HeightRequest = 42;
-                button.FontSize = 13;
-                button.Clicked += (_, _) =>
-                {
-                    arcDirection = mode;
-                    for (int j = 0; j < directionTypes.Count; j++) MobileButtons.Paint(directionTypes[j], j == mode);
-                };
-                directionTypes.Add(button);
-                directionBar.Add(button, i, 0);
-            }
-            form.Add(directionBar);
-        }
         if (input.Kind == 0)
         {
             approachButton = MobileButtons.Create($"Подход {new[] { "→ +Z", "↑ +X", "← −Z", "↓ −X" }[approach]}");
@@ -395,6 +381,28 @@ internal sealed class BlockEditor : KeypadPage
         RefreshComputed();
         int next = PadInput.Next(visibleFields.IndexOf(current), visibleFields.Select(e => e.IsEnabled && !e.IsReadOnly).ToArray());
         if (next >= 0) { focused = visibleFields[next]; FocusNumber(focused); }
+    }
+
+    // Лента направления обхода дуги: «Против часовой» / «По часовой» (D-016).
+    private View BuildDirectionBar()
+    {
+        var directionBar = new Grid { ColumnSpacing = 5, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
+        string[] directionNames = ["Против часовой", "По часовой"];
+        for (int i = 0; i < directionNames.Length; i++)
+        {
+            int mode = i;
+            var button = MobileButtons.Create(directionNames[i], arcDirection == mode);
+            button.HeightRequest = 42;
+            button.FontSize = 13;
+            button.Clicked += (_, _) =>
+            {
+                arcDirection = mode;
+                for (int j = 0; j < directionTypes.Count; j++) MobileButtons.Paint(directionTypes[j], j == mode);
+            };
+            directionTypes.Add(button);
+            directionBar.Add(button, i, 0);
+        }
+        return directionBar;
     }
 
     private CcBlock Draft()
